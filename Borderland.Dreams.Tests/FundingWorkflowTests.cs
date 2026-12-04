@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Data.Common;
 using System.Security.Claims;
 using Borderland.Dreams.Authorization;
@@ -6,6 +7,7 @@ using Borderland.Dreams.Enums;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.Scheduling;
+using Borderland.Dreams.ViewModels;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +18,62 @@ namespace Borderland.Dreams.Tests;
 
 public class FundingWorkflowTests
 {
+    [Fact]
+    public void DraftDreamCanHaveNoRequestedBudget()
+    {
+        var dream = new DreamViewModel();
+        var validationResults = new List<ValidationResult>();
+
+        var isValid = Validator.TryValidateObject(
+            dream,
+            new ValidationContext(dream),
+            validationResults,
+            validateAllProperties: true);
+
+        Assert.True(isValid);
+        Assert.Empty(validationResults);
+    }
+
+    [Theory]
+    [InlineData(false, DreamServiceStatus.InvalidRequestedBudget)]
+    [InlineData(true, DreamServiceStatus.Success)]
+    public async Task PublishingRequiresPositiveRequestedBudget(
+        bool addRequestedBudget, DreamServiceStatus expectedStatus)
+    {
+        await using var database = new FundingTestDatabase();
+        await Seed(database, firstDreamStatus: DreamStatus.Draft);
+        database.Clock.UtcNow = database.Clock.UtcNow.AddMinutes(-1);
+        await using var scope = database.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        if (addRequestedBudget)
+        {
+            context.BudgetItem.Add(new BudgetItem
+            {
+                DreamID = 1,
+                Name = "Supplies",
+                Type = BudgetItemType.Requesting,
+                MinAmount = 10m
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        accessor.HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "main")],
+                "Test"))
+        };
+
+        var service = scope.ServiceProvider.GetRequiredService<IDreamService>();
+        var result = await service.Publish(1);
+
+        Assert.Equal(expectedStatus, result.Status);
+        Assert.Equal(
+            addRequestedBudget ? DreamStatus.ReadyForFunding : DreamStatus.Draft,
+            await context.Dream.Where(dream => dream.ID == 1).Select(dream => dream.Status).SingleAsync());
+    }
+
     [Theory]
     [InlineData("main", false, true, true)]
     [InlineData("co", false, true, false)]

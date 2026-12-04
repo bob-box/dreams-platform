@@ -9,7 +9,8 @@ public enum DreamServiceStatus
 {
     Success,
     NotFound,
-    NotAllowed
+    NotAllowed,
+    InvalidRequestedBudget
 }
 
 public record DreamServiceResult(DreamServiceStatus Status, DreamViewModel? Dream = null);

@@ -346,6 +346,9 @@ public class DreamService(
         if (!authorizationResult.Succeeded || dream.Status != DreamStatus.Draft)
             return new DreamServiceResult(DreamServiceStatus.NotAllowed);
 
+        if (dreamViewModel.TotalRequestedBudget <= 0)
+            return new DreamServiceResult(DreamServiceStatus.InvalidRequestedBudget);
+
         var hasStartedFundingRound = await fundingRoundService.HasActiveOrPassedFundingRound(cloudNameService.CloudID);
 
         if (CurrentUser.IsInRole(Constants.AdminRole))

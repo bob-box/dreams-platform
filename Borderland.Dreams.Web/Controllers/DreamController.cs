@@ -346,6 +346,7 @@ public class DreamController(
             DreamServiceStatus.Success => RedirectToAction(nameof(Details), new { id = id }),
             DreamServiceStatus.NotFound => NotFound(),
             DreamServiceStatus.NotAllowed => Forbid(),
+            DreamServiceStatus.InvalidRequestedBudget => BadRequest("The total requested budget must be greater than 0 before publishing."),
             _ => BadRequest("Unable to publish dream.")
         };
     }
