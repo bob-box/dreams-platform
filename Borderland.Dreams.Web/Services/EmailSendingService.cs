@@ -10,7 +10,7 @@ namespace Borderland.Dreams.Services;
 
 public class EmailSendingService(
     ApplicationDbContext context,
-    IResendEmailService emailService,
+    IEmailSenderService emailService,
     IAppTime appTime,
     ILogger<EmailSendingService> logger
 )

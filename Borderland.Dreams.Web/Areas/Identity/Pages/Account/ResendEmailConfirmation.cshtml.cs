@@ -22,9 +22,9 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
     public class ResendEmailConfirmationModel : PageModel
     {
         private readonly UserManager<User> _userManager;
-        private readonly IResendEmailService _emailSender;
+        private readonly IEmailSenderService _emailSender;
 
-        public ResendEmailConfirmationModel(UserManager<User> userManager, IResendEmailService emailSender)
+        public ResendEmailConfirmationModel(UserManager<User> userManager, IEmailSenderService emailSender)
         {
             _userManager = userManager;
             _emailSender = emailSender;

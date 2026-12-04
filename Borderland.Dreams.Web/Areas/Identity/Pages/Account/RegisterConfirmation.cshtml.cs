@@ -20,9 +20,9 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
     public class RegisterConfirmationModel : PageModel
     {
         private readonly UserManager<User> _userManager;
-        private readonly IResendEmailService _sender;
+        private readonly IEmailSenderService _sender;
 
-        public RegisterConfirmationModel(UserManager<User> userManager, IResendEmailService sender)
+        public RegisterConfirmationModel(UserManager<User> userManager, IEmailSenderService sender)
         {
             _userManager = userManager;
             _sender = sender;

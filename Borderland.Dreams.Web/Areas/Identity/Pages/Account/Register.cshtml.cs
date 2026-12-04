@@ -30,14 +30,14 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
         private readonly IUserStore<User> _userStore;
         private readonly IUserEmailStore<User> _emailStore;
         private readonly ILogger<RegisterModel> _logger;
-        private readonly IResendEmailService _emailSender;
+        private readonly IEmailSenderService _emailSender;
 
         public RegisterModel(
             UserManager<User> userManager,
             IUserStore<User> userStore,
             SignInManager<User> signInManager,
             ILogger<RegisterModel> logger,
-            IResendEmailService emailSender)
+            IEmailSenderService emailSender)
         {
             _userManager = userManager;
             _userStore = userStore;

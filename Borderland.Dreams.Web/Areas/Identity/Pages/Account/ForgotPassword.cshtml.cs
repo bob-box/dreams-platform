@@ -21,9 +21,9 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
     public class ForgotPasswordModel : PageModel
     {
         private readonly UserManager<User> _userManager;
-        private readonly IResendEmailService _emailSender;
+        private readonly IEmailSenderService _emailSender;
 
-        public ForgotPasswordModel(UserManager<User> userManager, IResendEmailService emailSender)
+        public ForgotPasswordModel(UserManager<User> userManager, IEmailSenderService emailSender)
         {
             _userManager = userManager;
             _emailSender = emailSender;

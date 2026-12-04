@@ -10,7 +10,7 @@ public class ResendEmailSender(
     IResend resend,
     IConfiguration configuration,
     ApplicationDbContext context
-) : IResendEmailService
+) : IEmailSenderService
 {
     /// <summary>
     /// Sends an HTML email through Resend.

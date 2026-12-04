@@ -92,9 +92,7 @@ builder.Services.AddScoped<IFundingRoundService, FundingRoundService>();
 builder.Services.AddScoped<TestDataService>();
 builder.Services.AddScoped<ICloudNameResolver, CloudNameResolver>();
 builder.Services.AddScoped<FundingRoundSchedulerService>();
-builder.Services.AddScoped<ResendEmailSender>();
-builder.Services.AddScoped<IResendEmailService>(services =>
-    services.GetRequiredService<ResendEmailSender>());
+builder.Services.AddScoped<IEmailSenderService, ResendEmailSender>();
 builder.Services.AddScoped<EmailSendingService>();
 builder.Services.AddScoped<IEmailManagementService, EmailManagementService>();
 builder.Services.AddScoped<IMembershipCheckService, MembershipCheckService>();

@@ -44,7 +44,7 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         registrations.AddSingleton<IAuthorizationHandler, UserIsAdminAuthorizationHandler>();
         registrations.AddSingleton<IAppTime>(Clock);
         registrations.AddSingleton<IMembershipCheckService>(Membership);
-        registrations.AddSingleton<IResendEmailService, UnusedEmailSender>();
+        registrations.AddSingleton<IEmailSenderService, UnusedEmailSender>();
         registrations.AddScoped<ICloudNameResolver, CloudNameResolver>();
         registrations.AddScoped<IDreamFundingService, DreamFundingService>();
         registrations.AddScoped<IDreamService, DreamService>();
@@ -91,7 +91,7 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         public Task<bool> IsActiveMember(string email) => Check();
     }
 
-    private sealed class UnusedEmailSender : IResendEmailService
+    private sealed class UnusedEmailSender : IEmailSenderService
     {
         public Task SendEmailAsync(string to, string subject, string htmlBody, string? tag = null) =>
             throw new InvalidOperationException("Unexpected email during a funding test.");

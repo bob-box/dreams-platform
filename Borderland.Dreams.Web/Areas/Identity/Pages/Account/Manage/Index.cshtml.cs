@@ -22,13 +22,13 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account.Manage
     {
         private readonly UserManager<User> _userManager;
         private readonly SignInManager<User> _signInManager;
-        private readonly IResendEmailService _emailSender;
+        private readonly IEmailSenderService _emailSender;
         private readonly ILogger<IndexModel> _logger;
 
         public IndexModel(
             UserManager<User> userManager,
             SignInManager<User> signInManager,
-            IResendEmailService emailSender,
+            IEmailSenderService emailSender,
             ILogger<IndexModel> logger)
 
         {

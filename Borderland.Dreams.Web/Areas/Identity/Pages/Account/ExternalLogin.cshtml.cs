@@ -29,7 +29,7 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
         private readonly UserManager<User> _userManager;
         private readonly IUserStore<User> _userStore;
         private readonly IUserEmailStore<User> _emailStore;
-        private readonly IResendEmailService _emailSender;
+        private readonly IEmailSenderService _emailSender;
         private readonly ILogger<ExternalLoginModel> _logger;
 
         public ExternalLoginModel(
@@ -37,7 +37,7 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
             UserManager<User> userManager,
             IUserStore<User> userStore,
             ILogger<ExternalLoginModel> logger,
-            IResendEmailService emailSender)
+            IEmailSenderService emailSender)
         {
             _signInManager = signInManager;
             _userManager = userManager;
