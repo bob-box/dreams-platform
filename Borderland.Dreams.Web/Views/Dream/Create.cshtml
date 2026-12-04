@@ -96,6 +96,14 @@
             container.remove();
         }
 
+        function addMaxAmount(btn) {
+            const input = btn.nextElementSibling;
+            btn.previousElementSibling.classList.remove('d-none');
+            btn.remove();
+            input.classList.remove('d-none');
+            input.focus();
+        }
+
         async function addDreamer() {
             const email = document.getElementById("dreamer-email").value;
             if (!email) {

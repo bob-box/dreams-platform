@@ -20,9 +20,19 @@
             <label asp-for="MinAmount" class="col-sm-2 col-form-label"></label>
             <div class="col-sm-10">
                 <div class="input-group">
-                    <input asp-for="MinAmount" class="form-control" min="0" type="number" placeholder="Minimum Amount" />
-                    <span class="input-group-text">-</span>
-                    <input asp-for="MaxAmount" class="form-control" min="0" type="number" />
+                    <input asp-for="MinAmount" class="form-control no-spinners" min="0" type="number" />
+                    <span class="input-group-text @(hasMaxAmount ? string.Empty : "d-none")">-</span>
+                    @if (hasMaxAmount)
+                    {
+                        <input asp-for="MaxAmount" class="form-control no-spinners" min="0" type="number" />
+                    }
+                    else
+                    {
+                        <button type="button"
+                                class="btn btn-outline-secondary flex-grow-1"
+                                onclick="addMaxAmount(this)">Add max</button>
+                        <input asp-for="MaxAmount" class="form-control no-spinners d-none" min="0" type="number" />
+                    }
                 </div>
             </div>
         </div>
