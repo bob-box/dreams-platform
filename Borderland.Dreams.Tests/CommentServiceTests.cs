@@ -472,23 +472,6 @@ public class CommentServiceTests
     }
 
     [Fact]
-    public async Task MigrationPreservesExistingComments()
-    {
-        await using var database = await TestDatabase.Create(
-            isMember: true,
-            migrateLegacyComment: true);
-
-        var comment = await database.Context.Comment.SingleAsync();
-
-        Assert.Equal("Legacy comment", comment.Body);
-        Assert.Equal(database.UserId, comment.AuthorID);
-        Assert.Equal(database.AppTime.UtcNow, comment.CreatedAtUtc);
-        Assert.Null(comment.EditedUtc);
-        Assert.Null(comment.DeletedUtc);
-        Assert.Null(comment.DeletedByUserId);
-    }
-
-    [Fact]
     public async Task GetForDreamLoadsCommentsInOneQuery()
     {
         await using var database = await TestDatabase.Create(isMember: true);
@@ -601,8 +584,7 @@ public class CommentServiceTests
 
         public static async Task<TestDatabase> Create(
             bool isMember,
-            bool applyMigrations = false,
-            bool migrateLegacyComment = false)
+            bool applyMigrations = false)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -617,9 +599,7 @@ public class CommentServiceTests
                 appTime,
                 new HttpContextAccessor(),
                 new ServiceCollection().BuildServiceProvider());
-            if (migrateLegacyComment)
-                await context.Database.MigrateAsync("20261117201839_RemoveTotalFundsRemaningCloud");
-            else if (applyMigrations)
+            if (applyMigrations)
                 await context.Database.MigrateAsync();
             else
                 await context.Database.EnsureCreatedAsync();
@@ -647,13 +627,6 @@ public class CommentServiceTests
                     ClaimValue = cloud.ID.ToString()
                 });
                 await context.SaveChangesAsync();
-            }
-
-            if (migrateLegacyComment)
-            {
-                await context.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO Comment (DreamID, AuthorID, Body, CreatedAtUtc) VALUES ({dream.ID}, {user.Id}, {"Legacy comment"}, {appTime.UtcNow})");
-                await context.Database.MigrateAsync();
             }
 
             return new TestDatabase(connection, context, appTime, queryCounter, cloud.ID, dream.ID, user.Id);

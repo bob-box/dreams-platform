@@ -46,5 +46,6 @@ public class Cloud : IAutoPopulateCreatedAtOnAdd
     public ICollection<Dream>? Dreams { get; set; }
     public ICollection<FundingRound>? FundingRounds { get; set; }
     public ICollection<Tag> Tags { get; set; } = [];
+    public ICollection<DreamApplicationField> DreamApplicationFields { get; set; } = [];
     public CloudInfo? Info { get; set; }
 }

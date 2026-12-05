@@ -58,6 +58,7 @@ Admin can
     ```sh
     dotnet ef database update
     ````
+    Run this as a separate, one-at-a-time deployment/setup step before starting the app. The app does not apply migrations at startup.
 
 3. Run the app
     ````

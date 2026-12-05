@@ -21,12 +21,13 @@ public class MapperFacade : IMapperFacade
     private readonly FundMapper _fundMapper;
     private readonly ExpenseMapper _expenseMapper;
     private readonly DreamerMapper _dreamerMapper;
+    private readonly DreamApplicationFieldMapper _dreamApplicationFieldMapper;
     private readonly AuditLogMapper _auditLogMapper;
     private readonly EmailMapper _emailMapper;
 
     public MapperFacade(IAppTime appTime, HtmlSanitizer htmlSanitizer)
     {
-        _dreamMapper = new DreamMapper(this, appTime, htmlSanitizer);
+        _dreamMapper = new DreamMapper(this, appTime);
         _cloudMapper = new CloudMapper(this, appTime);
         _cloudInfoMapper = new CloudInfoMapper(htmlSanitizer);
         _tagMapper = new TagMapper();
@@ -38,6 +39,7 @@ public class MapperFacade : IMapperFacade
         _fundMapper = new FundMapper(this, appTime);
         _expenseMapper = new ExpenseMapper(appTime);
         _dreamerMapper = new DreamerMapper();
+        _dreamApplicationFieldMapper = new DreamApplicationFieldMapper();
         _auditLogMapper = new AuditLogMapper(appTime);
         _emailMapper = new EmailMapper(appTime);
     }
@@ -55,10 +57,9 @@ public class MapperFacade : IMapperFacade
     public FundViewModel ToViewModel(Fund model) => _fundMapper.ToViewModel(model);
     public ExpenseViewModel ToViewModel(Expense model) => _expenseMapper.ToViewModel(model);
     public DreamerViewModel ToViewModel(Dreamer model) => _dreamerMapper.ToViewModel(model);
-    public AuditLogItemViewModel ToViewModel(AuditLogEntry model, string cloudName) =>
-        _auditLogMapper.ToViewModel(model, cloudName);
-    public EmailListItemViewModel ToViewModel(Email model) =>
-        _emailMapper.ToViewModel(model);
+    public DreamApplicationFieldViewModel ToViewModel(DreamApplicationField model) => _dreamApplicationFieldMapper.ToViewModel(model);
+    public AuditLogItemViewModel ToViewModel(AuditLogEntry model, string cloudName) => _auditLogMapper.ToViewModel(model, cloudName);
+    public EmailListItemViewModel ToViewModel(Email model) => _emailMapper.ToViewModel(model);
     #endregion ToViewModel
 
     #region ToViewModels
@@ -69,6 +70,7 @@ public class MapperFacade : IMapperFacade
     public List<FundViewModel> ToViewModels(ICollection<Fund>? models) => models?.Select(ToViewModel).ToList() ?? [];
     public List<ExpenseViewModel> ToViewModels(ICollection<Expense>? models) => models?.Select(ToViewModel).ToList() ?? [];
     public List<DreamerViewModel> ToViewModels(ICollection<Dreamer>? models) => models?.Select(ToViewModel).ToList() ?? [];
+    public List<DreamApplicationFieldViewModel> ToViewModels(ICollection<DreamApplicationField>? models) => models?.Select(ToViewModel).ToList() ?? [];
     public List<TagViewModel> ToViewModels(ICollection<Tag>? models) => models?.Select(ToViewModel).ToList() ?? [];
     public List<CloudViewModel> ToViewModels(ICollection<Cloud>? models) => models?.Select(ToViewModel).ToList() ?? [];
     public List<UserViewModel> ToViewModels(ICollection<User>? models) => models?.Select(ToViewModel).ToList() ?? [];

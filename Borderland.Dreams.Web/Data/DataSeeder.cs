@@ -125,7 +125,16 @@ public static class DataSeeder
                 TotalFundsSpent = 0m,
                 DreamCreatePeriodStartUtc = _appTime.UtcNow,
                 DreamCreatePeriodEndUtc = _appTime.UtcNow.AddDays(7),
-                DreamEditDeadlineUtc = _appTime.UtcNow.AddDays(10)
+                DreamEditDeadlineUtc = _appTime.UtcNow.AddDays(10),
+                DreamApplicationFields =
+                [
+                    new DreamApplicationField
+                    {
+                        Title = "Description",
+                        MaxCharacters = 10000,
+                        DisplayOrder = 0
+                    }
+                ]
             };
             context.Cloud.Add(cloud);
             await context.SaveChangesAsync();
@@ -203,11 +212,20 @@ public static class DataSeeder
 
         if (dream == null)
         {
+            var descriptionField = await context.DreamApplicationField
+                .SingleAsync(field => field.CloudID == cloudId && field.DisplayOrder == 0);
             dream = new Dream
             {
                 CloudID = cloudId,
                 Name = dreamName,
-                Description = "This is a test dream used for development and testing purposes.",
+                ApplicationAnswers =
+                [
+                    new DreamApplicationAnswer
+                    {
+                        FieldID = descriptionField.ID,
+                        Value = "This is a test dream used for development and testing purposes."
+                    }
+                ],
                 Tags = [tag],
                 Status = Enums.DreamStatus.Active,
                 Dreamers =

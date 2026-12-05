@@ -27,6 +27,11 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
     public MembershipStub Membership { get; } = new();
 
     public FundingTestDatabase(params IInterceptor[] interceptors)
+        : this(new UnusedBackgroundJobClient(), interceptors)
+    {
+    }
+
+    public FundingTestDatabase(IBackgroundJobClient backgroundJobClient, params IInterceptor[] interceptors)
     {
         var registrations = new ServiceCollection();
         registrations.AddLogging();
@@ -38,7 +43,18 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         registrations.AddDbContext<ApplicationDbContext>(options =>
             options.UseSqlite($"Data Source={Path.Combine(directory.FullName, "dreams.db")};Pooling=False")
                 .AddInterceptors(interceptors));
-        registrations.AddIdentityCore<User>().AddSignInManager().AddEntityFrameworkStores<ApplicationDbContext>();
+        registrations.AddIdentityCore<User>(options =>
+            {
+                options.Password.RequireDigit = false;
+                options.Password.RequireLowercase = false;
+                options.Password.RequireNonAlphanumeric = false;
+                options.Password.RequireUppercase = false;
+                options.Password.RequiredLength = 6;
+                options.Password.RequiredUniqueChars = 1;
+            })
+            .AddRoles<IdentityRole>()
+            .AddSignInManager()
+            .AddEntityFrameworkStores<ApplicationDbContext>();
         registrations.AddScoped<IAuthorizationHandler, UserIsMainDreamerAuthorizationHandler>();
         registrations.AddScoped<IAuthorizationHandler, UserIsCoDreamerAuthorizationHandler>();
         registrations.AddSingleton<IAuthorizationHandler, UserIsAdminAuthorizationHandler>();
@@ -48,13 +64,14 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         registrations.AddScoped<ICloudNameResolver, CloudNameResolver>();
         registrations.AddScoped<IDreamFundingService, DreamFundingService>();
         registrations.AddScoped<IDreamService, DreamService>();
+        registrations.AddScoped<IDreamApplicationFieldService, DreamApplicationFieldService>();
         registrations.AddScoped<ICommentService, CommentService>();
         registrations.AddScoped<IFundingRoundService, FundingRoundService>();
         registrations.AddScoped<ICloudService, CloudService>();
         registrations.AddScoped<ITagService, TagService>();
         registrations.AddScoped<IUserService, UserService>();
         registrations.AddScoped<FundingRoundSchedulerService>();
-        registrations.AddSingleton<IBackgroundJobClient, UnusedBackgroundJobClient>();
+        registrations.AddSingleton(backgroundJobClient);
         registrations.AddMemoryCache();
         registrations.AddSingleton<ICloudCache, CloudCache>();
         registrations.AddSingleton<HtmlSanitizer>();

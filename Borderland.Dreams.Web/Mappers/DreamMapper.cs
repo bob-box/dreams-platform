@@ -1,11 +1,10 @@
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.ViewModels;
-using Ganss.Xss;
 
 namespace Borderland.Dreams.Mappers;
 
-public class DreamMapper(IMapperFacade mapper, IAppTime appTime, HtmlSanitizer htmlSanitizer)
+public class DreamMapper(IMapperFacade mapper, IAppTime appTime)
 {
     public DreamViewModel ToViewModel(Dream model)
     {
@@ -13,7 +12,6 @@ public class DreamMapper(IMapperFacade mapper, IAppTime appTime, HtmlSanitizer h
         {
             ID = model.ID,
             Name = model.Name,
-            Description = htmlSanitizer.Sanitize(model.Description),
             CreatedAt = appTime.ToLocal(model.CreatedAtUtc),
             Status = model.Status,
             BudgetItems = mapper.ToViewModels(model.BudgetItems),
@@ -22,7 +20,20 @@ public class DreamMapper(IMapperFacade mapper, IAppTime appTime, HtmlSanitizer h
             Comments = mapper.ToViewModels(model.Comments),
             Expenses = mapper.ToViewModels(model.Expenses),
             Tags = mapper.ToViewModels(model.Tags),
-            Dreamers = mapper.ToViewModels(model.Dreamers)
+            Dreamers = mapper.ToViewModels(model.Dreamers),
+            ApplicationAnswers = (model.Cloud?.DreamApplicationFields ?? [])
+                .OrderBy(field => field.DisplayOrder)
+                .ThenBy(field => field.ID)
+                .Select(field => new DreamApplicationAnswerViewModel
+                {
+                    FieldID = field.ID,
+                    Title = field.Title,
+                    HelpText = field.HelpText,
+                    MaxCharacters = field.MaxCharacters,
+                    Value = model.ApplicationAnswers
+                        .FirstOrDefault(answer => answer.FieldID == field.ID)?.Value ?? string.Empty
+                })
+                .ToList()
         };
     }
 
@@ -32,7 +43,6 @@ public class DreamMapper(IMapperFacade mapper, IAppTime appTime, HtmlSanitizer h
         {
             ID = vm.ID,
             Name = vm.Name,
-            Description = htmlSanitizer.Sanitize(vm.Description),
             Status = vm.Status,
             BudgetItems = mapper.ToModels(vm.BudgetItems),
             CloudID = vm.CloudID,

@@ -1,0 +1,22 @@
+@model Borderland.Dreams.ViewModels.DreamApplicationFieldViewModel
+
+@{
+    ViewData["Title"] = "Remove Dream Application Field";
+}
+
+<h1>Remove dream application field</h1>
+<h3>Are you sure you want to remove this field?</h3>
+<p class="text-danger">Removing this field permanently deletes every dreams answer to it.</p>
+<dl class="row">
+    <dt class="col-sm-2">Title</dt>
+    <dd class="col-sm-10">@Model.Title</dd>
+    <dt class="col-sm-2">Explanatory text</dt>
+    <dd class="col-sm-10">@Model.HelpText</dd>
+    <dt class="col-sm-2">Maximum characters</dt>
+    <dd class="col-sm-10">@Model.MaxCharacters</dd>
+</dl>
+<form asp-action="Delete">
+    <input type="hidden" asp-for="ID" />
+    <input type="submit" value="Remove field and answers" class="btn btn-danger" />
+    <a class="btn btn-secondary" asp-action="Index">Cancel</a>
+</form>

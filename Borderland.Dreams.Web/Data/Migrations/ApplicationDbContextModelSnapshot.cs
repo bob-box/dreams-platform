@@ -233,10 +233,6 @@ namespace Borderland.Dreams.Data.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("Description")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("INTEGER");
 
@@ -252,6 +248,64 @@ namespace Borderland.Dreams.Data.Migrations
                     b.HasIndex("CloudID");
 
                     b.ToTable("Dream");
+                });
+
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamApplicationAnswer", b =>
+                {
+                    b.Property<int>("ID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DreamID")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FieldID")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ID");
+
+                    b.HasIndex("FieldID");
+
+                    b.HasIndex("DreamID", "FieldID")
+                        .IsUnique();
+
+                    b.ToTable("DreamApplicationAnswer");
+                });
+
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamApplicationField", b =>
+                {
+                    b.Property<int>("ID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CloudID")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("HelpText")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MaxCharacters")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ID");
+
+                    b.HasIndex("CloudID", "DisplayOrder");
+
+                    b.ToTable("DreamApplicationField");
                 });
 
             modelBuilder.Entity("Borderland.Dreams.Models.Dreamer", b =>
@@ -791,6 +845,36 @@ namespace Borderland.Dreams.Data.Migrations
                     b.Navigation("Cloud");
                 });
 
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamApplicationAnswer", b =>
+                {
+                    b.HasOne("Borderland.Dreams.Models.Dream", "Dream")
+                        .WithMany("ApplicationAnswers")
+                        .HasForeignKey("DreamID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Borderland.Dreams.Models.DreamApplicationField", "Field")
+                        .WithMany("Answers")
+                        .HasForeignKey("FieldID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Dream");
+
+                    b.Navigation("Field");
+                });
+
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamApplicationField", b =>
+                {
+                    b.HasOne("Borderland.Dreams.Models.Cloud", "Cloud")
+                        .WithMany("DreamApplicationFields")
+                        .HasForeignKey("CloudID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Cloud");
+                });
+
             modelBuilder.Entity("Borderland.Dreams.Models.Dreamer", b =>
                 {
                     b.HasOne("Borderland.Dreams.Models.Dream", null)
@@ -951,6 +1035,8 @@ namespace Borderland.Dreams.Data.Migrations
 
             modelBuilder.Entity("Borderland.Dreams.Models.Cloud", b =>
                 {
+                    b.Navigation("DreamApplicationFields");
+
                     b.Navigation("Dreams");
 
                     b.Navigation("FundingRounds");
@@ -967,6 +1053,8 @@ namespace Borderland.Dreams.Data.Migrations
 
             modelBuilder.Entity("Borderland.Dreams.Models.Dream", b =>
                 {
+                    b.Navigation("ApplicationAnswers");
+
                     b.Navigation("BudgetItems");
 
                     b.Navigation("Comments");
@@ -976,6 +1064,11 @@ namespace Borderland.Dreams.Data.Migrations
                     b.Navigation("Expenses");
 
                     b.Navigation("Funds");
+                });
+
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamApplicationField", b =>
+                {
+                    b.Navigation("Answers");
                 });
 
             modelBuilder.Entity("Borderland.Dreams.Models.User", b =>

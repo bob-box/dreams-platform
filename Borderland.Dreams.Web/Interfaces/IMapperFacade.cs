@@ -18,6 +18,7 @@ public interface IMapperFacade
     FundViewModel ToViewModel(Fund model);
     ExpenseViewModel ToViewModel(Expense model);
     DreamerViewModel ToViewModel(Dreamer model);
+    DreamApplicationFieldViewModel ToViewModel(DreamApplicationField model);
     AuditLogItemViewModel ToViewModel(AuditLogEntry model, string cloudName);
     EmailListItemViewModel ToViewModel(Email model);
     #endregion
@@ -34,6 +35,7 @@ public interface IMapperFacade
     List<FundViewModel> ToViewModels(ICollection<Fund>? models);
     List<ExpenseViewModel> ToViewModels(ICollection<Expense>? models);
     List<DreamerViewModel> ToViewModels(ICollection<Dreamer>? models);
+    List<DreamApplicationFieldViewModel> ToViewModels(ICollection<DreamApplicationField>? models);
     List<EmailListItemViewModel> ToViewModels(ICollection<Email>? models);
     #endregion
 

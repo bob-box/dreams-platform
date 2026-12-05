@@ -1,0 +1,26 @@
+@model Borderland.Dreams.ViewModels.DreamApplicationFieldViewModel
+
+@{
+    ViewData["Title"] = "Edit Dream Application Field";
+}
+
+<h1>Edit dream application field</h1>
+<hr />
+<div class="row">
+    <div class="col-md-6">
+        <form asp-action="Edit">
+            <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+            <input type="hidden" asp-for="ID" />
+            <partial name="_FieldForm" model="Model" />
+            <div class="form-group mt-3">
+                <input type="submit" value="Save" class="btn btn-primary" />
+                <a class="btn btn-outline-danger" asp-action="Delete" asp-route-id="@Model.ID">Remove</a>
+                <a class="btn btn-secondary" asp-action="Index">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    @{ await Html.RenderPartialAsync("_ValidationScriptsPartial"); }
+}

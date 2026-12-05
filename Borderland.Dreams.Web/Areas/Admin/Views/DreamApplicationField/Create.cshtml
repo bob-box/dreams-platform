@@ -1,0 +1,24 @@
+@model Borderland.Dreams.ViewModels.DreamApplicationFieldViewModel
+
+@{
+    ViewData["Title"] = "Add Dream Application Field";
+}
+
+<h1>Add dream application field</h1>
+<hr />
+<div class="row">
+    <div class="col-md-6">
+        <form asp-action="Create">
+            <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+            <partial name="_FieldForm" model="Model" />
+            <div class="form-group mt-3">
+                <input type="submit" value="Add field" class="btn btn-primary" />
+                <a class="btn btn-secondary" asp-action="Index">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    @{ await Html.RenderPartialAsync("_ValidationScriptsPartial"); }
+}

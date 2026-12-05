@@ -21,7 +21,7 @@ public class BudgetItemViewModel : IValidatableObject
 
     [Range(0, double.MaxValue, ErrorMessage = "Please enter a valid non-negative amount")]
     [DataType(DataType.Currency)]
-    [Display(Name = "Max Amount", Prompt = "Max amount (if applicable)")]
+    [Display(Name = "Max Amount", Prompt = "Max amount")]
     public decimal? MaxAmount { get; set; } = null;
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

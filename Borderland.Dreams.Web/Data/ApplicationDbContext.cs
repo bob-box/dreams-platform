@@ -29,6 +29,8 @@ public class ApplicationDbContext : IdentityDbContext<User>
 
     public DbSet<Cloud> Cloud { get; set; } = default!;
     public DbSet<Dream> Dream { get; set; } = default!;
+    public DbSet<DreamApplicationField> DreamApplicationField { get; set; } = default!;
+    public DbSet<DreamApplicationAnswer> DreamApplicationAnswer { get; set; } = default!;
     public DbSet<Comment> Comment { get; set; } = default!;
     public DbSet<BudgetItem> BudgetItem { get; set; } = default!;
     public DbSet<Dreamer> Dreamer { get; set; } = default!;
@@ -43,61 +45,104 @@ public class ApplicationDbContext : IdentityDbContext<User>
 
     protected override async void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // Global query filters for soft delete
+        // Hide soft-deleted Clouds and Dreams from normal queries; CloudInfo follows its Cloud's visibility.
         modelBuilder.Entity<Cloud>().HasQueryFilter(x => !x.IsDeleted);
         modelBuilder.Entity<Dream>().HasQueryFilter(x => !x.IsDeleted);
         modelBuilder.Entity<CloudInfo>().HasQueryFilter(x => !x.Cloud.IsDeleted);
 
+        // Exclude Identity phone fields because the application does not use phone-number functionality.
         modelBuilder.Entity<User>()
             .Ignore(u => u.PhoneNumber)
             .Ignore(u => u.PhoneNumberConfirmed);
 
+        // Load a user's wallets without requiring callers to explicitly Include the navigation.
         modelBuilder.Entity<User>()
             .Navigation(e => e.Wallets)
             .AutoInclude();
 
+        // Dreams and tags can be associated many-to-many without a separate join entity in the model.
         modelBuilder.Entity<Dream>()
             .HasMany(e => e.Tags)
             .WithMany();
 
+        // A tag belongs to one Cloud; remove its tags on a physical Cloud delete.
         modelBuilder.Entity<Tag>()
             .HasOne(t => t.Cloud)
             .WithMany(c => c.Tags)
             .HasForeignKey(t => t.CloudID)
             .OnDelete(DeleteBehavior.Cascade);
 
+        // Prevent duplicate Cloud names and route slugs across the database.
         modelBuilder.Entity<Cloud>()
             .HasIndex(e => e.Name)
             .IsUnique();
-
         modelBuilder.Entity<Cloud>()
             .HasIndex(e => e.Slug)
             .IsUnique();
 
+        // Keep fields owned by a Cloud; a physical Cloud delete cascades to its field definitions.
+        modelBuilder.Entity<DreamApplicationField>()
+            .HasOne(field => field.Cloud)
+            .WithMany(cloud => cloud.DreamApplicationFields)
+            .HasForeignKey(field => field.CloudID)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Supports retrieving a Cloud's fields in their configured order.
+        modelBuilder.Entity<DreamApplicationField>()
+            .HasIndex(field => new { field.CloudID, field.DisplayOrder });
+
+        // Answers reference both parents; physically deleting a Dream or field also deletes its answers.
+        modelBuilder.Entity<DreamApplicationAnswer>()
+            .HasOne(answer => answer.Dream)
+            .WithMany(dream => dream.ApplicationAnswers)
+            .HasForeignKey(answer => answer.DreamID)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<DreamApplicationAnswer>()
+            .HasOne(answer => answer.Field)
+            .WithMany(field => field.Answers)
+            .HasForeignKey(answer => answer.FieldID)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // A Dream can have only one answer for each configured field.
+        modelBuilder.Entity<DreamApplicationAnswer>()
+            .HasIndex(answer => new { answer.DreamID, answer.FieldID })
+            .IsUnique();
+
+        // Supports lookups and deletes of all answers for a field.
+        modelBuilder.Entity<DreamApplicationAnswer>()
+            .HasIndex(answer => answer.FieldID);
+
+        // New Clouds do not send dream welcome messages until an admin enables the option.
         modelBuilder.Entity<Cloud>()
             .Property(cloud => cloud.SendDreamWelcomeEmail)
             .HasDefaultValue(false);
             
+        // Each Cloud has at most one info record; remove it if the Cloud is physically deleted.
         modelBuilder.Entity<CloudInfo>()
             .HasOne(e => e.Cloud)
             .WithOne(e => e.Info)
             .HasForeignKey<CloudInfo>(e => e.CloudID)
             .OnDelete(DeleteBehavior.Cascade);
 
+        // Enforce one wallet per user in each Cloud.
         modelBuilder.Entity<Wallet>()
             .HasIndex(x => new { x.UserID, x.CloudID })
             .IsUnique();
 
+        // Support audit history queries by Cloud/time and by the audited entity and action.
         modelBuilder.Entity<AuditLogEntry>()
             .HasIndex(x => new { x.CloudID, x.CreatedAtUtc });
         modelBuilder.Entity<AuditLogEntry>()
             .HasIndex(x => new { x.EntityType, x.EntityID, x.Action });
 
+        // Bound comment size and efficiently load a Dream's comments in chronological order.
         modelBuilder.Entity<Comment>()
             .Property(comment => comment.Body)
             .HasMaxLength(1000);
         modelBuilder.Entity<Comment>()
             .HasIndex(comment => new { comment.DreamID, comment.CreatedAtUtc });
+
+        // Preserve comments if an author is removed, and preserve reply threads by blocking parent deletion.
         modelBuilder.Entity<Comment>()
             .HasOne(comment => comment.Author)
             .WithMany()

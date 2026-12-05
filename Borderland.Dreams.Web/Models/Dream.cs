@@ -11,7 +11,6 @@ public class Dream : IAutoPopulateCreatedAtOnAdd
     [DataType(DataType.DateTime)]
     public DateTime CreatedAtUtc { get; set; }
     public required string Name { get; set; }
-    public string Description { get; set; } = string.Empty;
     public DreamStatus Status { get; set; } = DreamStatus.Draft;
 
     [Display(Name = "Budget")]
@@ -24,5 +23,6 @@ public class Dream : IAutoPopulateCreatedAtOnAdd
     public ICollection<Expense> Expenses { get; set; } = [];
     public ICollection<Tag> Tags { get; set; } = [];
     public ICollection<Dreamer> Dreamers { get; set; } = [];
+    public ICollection<DreamApplicationAnswer> ApplicationAnswers { get; set; } = [];
     public bool IsDeleted { get; set; } = false;
 }

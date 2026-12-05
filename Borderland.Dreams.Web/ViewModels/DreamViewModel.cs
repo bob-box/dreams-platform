@@ -7,8 +7,8 @@ namespace Borderland.Dreams.ViewModels;
 public class DreamViewModel
 {
     public int ID { get; set; }
-    public string Name { get; set; }
-    public string Description { get; set; }
+    [Display(Name = "Dream Name")]
+    public string Name { get; set; } = string.Empty;
     [DataType(DataType.DateTime)]
     [DisplayFormat(DataFormatString = "{0:yyyy-MM-dd HH:mm}", ApplyFormatInEditMode = true)]
     public DateTime CreatedAt { get; set; }
@@ -26,6 +26,7 @@ public class DreamViewModel
     public List<TagViewModel> Tags { get; set; } = new List<TagViewModel>();
     public List<int> SelectedTagIds { get; set; } = [];
     public List<DreamerViewModel> Dreamers { get; set; } = new List<DreamerViewModel>();
+    public List<DreamApplicationAnswerViewModel> ApplicationAnswers { get; set; } = [];
 
 
     [Display(Name = "Requested Budget")]

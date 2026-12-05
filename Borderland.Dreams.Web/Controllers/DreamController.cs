@@ -9,6 +9,7 @@ using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Middleware;
 using Borderland.Dreams.ViewModels;
 using Borderland.Dreams.Extensions;
+using Borderland.Dreams.Exceptions;
 
 namespace Borderland.Dreams.Controllers;
 
@@ -20,6 +21,7 @@ public class DreamController(
     ICommentService commentService,
     ICloudService cloudService,
     ITagService tagService,
+    IDreamApplicationFieldService applicationFieldService,
     IAppTime appTime,
     ICloudNameResolver cloudNameService,
     IFundingRoundService fundingRoundService
@@ -186,6 +188,7 @@ public class DreamController(
             Name = user.Name,
         };
         viewModel.Dreamers.Add(dreamer); // Add the main dreamer (current user)
+        await PopulateApplicationAnswers(viewModel);
         ViewBag.AvailableTags = await tagService.GetAll();
 
         return View(viewModel);
@@ -196,18 +199,30 @@ public class DreamController(
     // For more details, see http://go.microsoft.com/fwlink/?LinkId=317598.
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Create([Bind("ID,Name,Description,BudgetItems,Dreamers,SelectedTagIds")] DreamViewModel viewModel)
+    public async Task<IActionResult> Create([Bind("ID,Name,BudgetItems,Dreamers,SelectedTagIds,ApplicationAnswers")] DreamViewModel viewModel)
     {
         if (await GetCreateDreamGuardResult() is { } guardResult)
             return guardResult;
 
         if (!ModelState.IsValid)
         {
+            await PopulateApplicationAnswers(viewModel);
             ViewBag.AvailableTags = await tagService.GetAll();
             return View(viewModel);
         }
-        var dreamId = await dreamService.Create(viewModel);
-        return RedirectToAction(nameof(Details), new { id = dreamId });
+
+        try
+        {
+            var dreamId = await dreamService.Create(viewModel);
+            return RedirectToAction(nameof(Details), new { id = dreamId });
+        }
+        catch (DreamApplicationAnswerValidationException ex)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            await PopulateApplicationAnswers(viewModel);
+            ViewBag.AvailableTags = await tagService.GetAll();
+            return View(viewModel);
+        }
     }
 
     // GET: Dream/Edit/5
@@ -228,6 +243,7 @@ public class DreamController(
         if (result.Status == DreamServiceStatus.NotAllowed) return Forbid();
 
         result.Dream!.SelectedTagIds = result.Dream.Tags.Select(t => t.ID).ToList();
+        await PopulateApplicationAnswers(result.Dream);
         ViewBag.AvailableTags = await tagService.GetAll();
 
         return View(result.Dream);
@@ -238,7 +254,7 @@ public class DreamController(
     // For more details, see http://go.microsoft.com/fwlink/?LinkId=317598.
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Edit(int id, [Bind("ID,Name,Description,BudgetItems,Dreamers,SelectedTagIds")] DreamViewModel viewModel)
+    public async Task<IActionResult> Edit(int id, [Bind("ID,Name,BudgetItems,Dreamers,SelectedTagIds,ApplicationAnswers")] DreamViewModel viewModel)
     {
         if (id != viewModel.ID)
         {
@@ -247,6 +263,7 @@ public class DreamController(
 
         if (!ModelState.IsValid)
         {
+            await PopulateApplicationAnswers(viewModel);
             ViewBag.AvailableTags = await tagService.GetAll();
             return View(viewModel);
         }
@@ -268,6 +285,13 @@ public class DreamController(
         {
             return BadRequest(ex.Message);
         }
+        catch (DreamApplicationAnswerValidationException ex)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            await PopulateApplicationAnswers(viewModel);
+            ViewBag.AvailableTags = await tagService.GetAll();
+            return View(viewModel);
+        }
         catch (DbUpdateConcurrencyException)
         {
             if (!dreamService.DreamExists(viewModel.ID, cloudNameService.CloudID))
@@ -280,6 +304,23 @@ public class DreamController(
             }
         }
         return RedirectToAction(nameof(Details), new { id = viewModel.ID });
+    }
+
+    private async Task PopulateApplicationAnswers(DreamViewModel viewModel)
+    {
+        var existingValues = viewModel.ApplicationAnswers
+            .GroupBy(answer => answer.FieldID)
+            .ToDictionary(group => group.Key, group => group.Last().Value);
+        var fields = await applicationFieldService.GetAll();
+
+        viewModel.ApplicationAnswers = fields.Select(field => new DreamApplicationAnswerViewModel
+        {
+            FieldID = field.ID,
+            Title = field.Title,
+            HelpText = field.HelpText,
+            MaxCharacters = field.MaxCharacters,
+            Value = existingValues.GetValueOrDefault(field.ID, string.Empty)
+        }).ToList();
     }
 
     // GET: Dream/Delete/5
@@ -347,6 +388,7 @@ public class DreamController(
             DreamServiceStatus.NotFound => NotFound(),
             DreamServiceStatus.NotAllowed => Forbid(),
             DreamServiceStatus.InvalidRequestedBudget => BadRequest("The total requested budget must be greater than 0 before publishing."),
+            DreamServiceStatus.MissingApplicationAnswers => BadRequest("Complete all dream application fields before publishing."),
             _ => BadRequest("Unable to publish dream.")
         };
     }

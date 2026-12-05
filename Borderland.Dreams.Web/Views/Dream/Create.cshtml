@@ -25,17 +25,6 @@
 <form asp-action="Create" id="form-create-dream">
     <div class="row">
         <div class="col-md-4">
-            <h4>Dream</h4>
-            <div class="form-group">
-                <label asp-for="Name" class="control-label"></label>
-                <input asp-for="Name" class="form-control" />
-                <span asp-validation-for="Name" class="text-danger"></span>
-            </div>
-            <div class="form-group">
-                <label asp-for="Description" class="control-label"></label>
-                <textarea asp-for="Description" class="form-control wysi-editor" data-wysi-profile="noImages" rows="12"></textarea>
-                <span asp-validation-for="Description" class="text-danger"></span>
-            </div>
             @{
                 var availableTags = ViewBag.AvailableTags as IEnumerable<TagViewModel>;
                 var tagOptions = SelectListHelper.GetTagOptions(availableTags, Model.SelectedTagIds);
@@ -57,8 +46,7 @@
             <button type="button" class="btn btn-outline-secondary mt-2" data-bs-toggle="modal" data-bs-target="#add-dreamer-modal">
                 &#65291; Add dreamer
             </button>
-        </div>
-        <div class="col-md-8">
+            <hr />
             <h4>Budget Items</h4>
             <div id="budget-items">
                 @if (Model.BudgetItems != null)
@@ -67,6 +55,33 @@
                 }
             </div>
             <button type="button" class="btn btn-outline-secondary mt-2" id="add-budget-item" onclick="addBudgetItem()">&#65291; Add new item</button>
+        </div>
+        <div class="col-md-8">
+            <h4>Dream</h4>
+            <div class="form-group">
+                <label asp-for="Name" class="control-label"></label>
+                <input asp-for="Name" class="form-control" />
+                <span asp-validation-for="Name" class="text-danger"></span>
+            </div>
+            @for (var index = 0; index < Model.ApplicationAnswers.Count; index++)
+            {
+                var answer = Model.ApplicationAnswers[index];
+                <input type="hidden" asp-for="ApplicationAnswers[index].FieldID" />
+                <div class="form-group mt-3">
+                    <label asp-for="ApplicationAnswers[index].Value" class="control-label">@answer.Title</label>
+                    @if (!string.IsNullOrWhiteSpace(answer.HelpText))
+                    {
+                        <div class="form-text mb-1">@answer.HelpText</div>
+                    }
+                    <textarea asp-for="ApplicationAnswers[index].Value"
+                              class="form-control wysi-editor"
+                              data-wysi-profile="noImages"
+                              maxlength="@answer.MaxCharacters"
+                              rows="12"></textarea>
+                    <span asp-validation-for="ApplicationAnswers[index].Value" class="text-danger"></span>
+                    <small class="form-text text-muted">Maximum @answer.MaxCharacters characters.</small>
+                </div>
+            }
         </div>
     </div>
 </form>

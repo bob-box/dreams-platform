@@ -31,11 +31,25 @@
                 <input asp-for="Name" class="form-control" />
                 <span asp-validation-for="Name" class="text-danger"></span>
             </div>
-            <div class="form-group">
-                <label asp-for="Description" class="control-label"></label>
-                <textarea asp-for="Description" class="form-control wysi-editor" data-wysi-profile="noImages" rows="12"></textarea>
-                <span asp-validation-for="Description" class="text-danger"></span>
-            </div>
+            @for (var index = 0; index < Model.ApplicationAnswers.Count; index++)
+            {
+                var answer = Model.ApplicationAnswers[index];
+                <input type="hidden" asp-for="ApplicationAnswers[index].FieldID" />
+                <div class="form-group mt-3">
+                    <label asp-for="ApplicationAnswers[index].Value" class="control-label">@answer.Title</label>
+                    @if (!string.IsNullOrWhiteSpace(answer.HelpText))
+                    {
+                        <div class="form-text mb-1">@answer.HelpText</div>
+                    }
+                    <textarea asp-for="ApplicationAnswers[index].Value"
+                              class="form-control wysi-editor"
+                              data-wysi-profile="noImages"
+                              maxlength="@answer.MaxCharacters"
+                              rows="12"></textarea>
+                    <span asp-validation-for="ApplicationAnswers[index].Value" class="text-danger"></span>
+                    <small class="form-text text-muted">Maximum @answer.MaxCharacters characters.</small>
+                </div>
+            }
             @{
                 var availableTags = ViewBag.AvailableTags as IEnumerable<TagViewModel>;
                 var tagOptions = SelectListHelper.GetTagOptions(availableTags, Model.SelectedTagIds);

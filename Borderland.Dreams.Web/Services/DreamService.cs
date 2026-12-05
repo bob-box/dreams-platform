@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Hangfire;
+using Ganss.Xss;
+using Borderland.Dreams.Exceptions;
 
 namespace Borderland.Dreams.Services;
 
@@ -23,7 +25,8 @@ public class DreamService(
     IFundingRoundService fundingRoundService,
     IAppTime appTime,
     IBackgroundJobClient backgroundJobs,
-    ICloudService cloudService
+    ICloudService cloudService,
+    HtmlSanitizer htmlSanitizer
 ) : IDreamService
 {
     private ClaimsPrincipal CurrentUser => httpContextAccessor.HttpContext?.User
@@ -31,7 +34,8 @@ public class DreamService(
 
     public async Task<DreamServiceResult> GetFull(int id)
     {
-        var dreamFromDb = await GetFullQuery(asNoTracking: true).SingleOrDefaultAsync(d => d.ID == id);
+        var dreamFromDb = await GetFullQuery(asNoTracking: true, includeApplicationFields: true)
+            .SingleOrDefaultAsync(d => d.ID == id);
         if (dreamFromDb == null)
             return new DreamServiceResult(DreamServiceStatus.NotFound);
 
@@ -107,7 +111,7 @@ public class DreamService(
         {
             listQuery = listQuery.Where(d =>
                 d.Name.Contains(searchText) ||
-                d.Description.Contains(searchText));
+                d.ApplicationAnswers.Any(answer => answer.Value.Contains(searchText)));
         }
 
         if (statusFilter.HasValue)
@@ -152,6 +156,7 @@ public class DreamService(
         var dream = mapper.ToModel(viewModel) ?? throw new InvalidOperationException("Failed to map dream.");
         dream.CloudID = cloudNameService.CloudID;
         dream.Status = DreamStatus.Draft;
+        await SynchronizeApplicationAnswers(dream, viewModel.ApplicationAnswers);
 
         if (viewModel.SelectedTagIds.Count > 0)
         {
@@ -169,7 +174,8 @@ public class DreamService(
     public async Task<DreamServiceResult> Update(DreamViewModel viewModel)
     {
         // We need to fetch the dreams dreamers to check authorization
-        var dreamToUpdate = await GetFullQuery().SingleOrDefaultAsync(d => d.ID == viewModel.ID);
+        var dreamToUpdate = await GetFullQuery(includeApplicationFields: true)
+            .SingleOrDefaultAsync(d => d.ID == viewModel.ID);
         if (dreamToUpdate == null)
             return new DreamServiceResult(DreamServiceStatus.NotFound);
 
@@ -182,7 +188,7 @@ public class DreamService(
             throw new InvalidOperationException("A dream must have at least one main dreamer.");
 
         dreamToUpdate.Name = viewModel.Name;
-        dreamToUpdate.Description = viewModel.Description;
+        await SynchronizeApplicationAnswers(dreamToUpdate, viewModel.ApplicationAnswers);
         dreamToUpdate.Dreamers = mapper.ToModels(viewModel.Dreamers);
         dreamToUpdate.BudgetItems = mapper.ToModels(viewModel.BudgetItems);
         dreamToUpdate.Tags = await context.Tag
@@ -265,7 +271,7 @@ public class DreamService(
 
     public async Task<IReadOnlyList<DreamViewModel>> GetDeletedDreams()
     {
-        var dreams = await GetFullQuery(asNoTracking: true, includeDeleted: true)
+        var dreams = await GetFullQuery(asNoTracking: true, includeDeleted: true, includeApplicationFields: true)
             .Where(d => d.IsDeleted)
             .OrderByDescending(d => d.CreatedAtUtc)
             .ToListAsync();
@@ -298,7 +304,7 @@ public class DreamService(
 
     public async Task<DreamServiceResult> GetDeletedDream(int id)
     {
-        var dream = await GetFullQuery(asNoTracking: true, includeDeleted: true)
+        var dream = await GetFullQuery(asNoTracking: true, includeDeleted: true, includeApplicationFields: true)
             .SingleOrDefaultAsync(d => d.ID == id && d.IsDeleted);
 
         return dream == null
@@ -332,7 +338,7 @@ public class DreamService(
     /// <param name="id">Dream id to be published.</param>
     public async Task<DreamServiceResult> Publish(int id)
     {
-        var dream = await GetFullQuery()
+        var dream = await GetFullQuery(includeApplicationFields: true)
             .SingleOrDefaultAsync(d => d.ID == id && d.CloudID == cloudNameService.CloudID);
 
         if (dream == null)
@@ -348,6 +354,9 @@ public class DreamService(
 
         if (dreamViewModel.TotalRequestedBudget <= 0)
             return new DreamServiceResult(DreamServiceStatus.InvalidRequestedBudget);
+
+        if (dreamViewModel.ApplicationAnswers.Any(answer => string.IsNullOrWhiteSpace(answer.Value)))
+            return new DreamServiceResult(DreamServiceStatus.MissingApplicationAnswers);
 
         var hasStartedFundingRound = await fundingRoundService.HasActiveOrPassedFundingRound(cloudNameService.CloudID);
 
@@ -437,10 +446,68 @@ public class DreamService(
         return authorizationResult.Succeeded;
     }
 
+    private async Task SynchronizeApplicationAnswers(
+        Dream dream,
+        IReadOnlyCollection<DreamApplicationAnswerViewModel> submittedAnswers)
+    {
+        var fields = await context.DreamApplicationField
+            .Where(field => field.CloudID == dream.CloudID)
+            .OrderBy(field => field.DisplayOrder)
+            .ToListAsync();
+        var postedByFieldId = submittedAnswers
+            .GroupBy(answer => answer.FieldID)
+            .ToDictionary(group => group.Key, group => group.ToList());
+
+        if (postedByFieldId.Count != fields.Count ||
+            fields.Any(field => !postedByFieldId.TryGetValue(field.ID, out var answers) || answers.Count != 1) ||
+            postedByFieldId.Keys.Any(fieldId => fields.All(field => field.ID != fieldId)))
+        {
+            throw new DreamApplicationAnswerValidationException(
+                "The application fields changed or the submitted answers were invalid. Please review the fields and try again.");
+        }
+
+        foreach (var field in fields)
+        {
+            var submittedValue = postedByFieldId[field.ID][0].Value ?? string.Empty;
+            var existingAnswer = dream.ApplicationAnswers.SingleOrDefault(answer => answer.FieldID == field.ID);
+            if (submittedValue.Length > field.MaxCharacters &&
+                (existingAnswer == null || !string.Equals(existingAnswer.Value, submittedValue, StringComparison.Ordinal)))
+            {
+                throw new DreamApplicationAnswerValidationException(
+                    $"The answer for '{field.Title}' exceeds the maximum of {field.MaxCharacters} characters.");
+            }
+
+            var value = htmlSanitizer.Sanitize(submittedValue);
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                if (existingAnswer != null)
+                {
+                    context.DreamApplicationAnswer.Remove(existingAnswer);
+                    dream.ApplicationAnswers.Remove(existingAnswer);
+                }
+            }
+            else if (existingAnswer == null)
+            {
+                dream.ApplicationAnswers.Add(new DreamApplicationAnswer
+                {
+                    FieldID = field.ID,
+                    Value = value
+                });
+            }
+            else
+            {
+                existingAnswer.Value = value;
+            }
+        }
+    }
+
     /// <summary>
     /// Includes related entities (so you can run AuthorizationService checks).
     /// </summary>
-    private IQueryable<Dream> GetFullQuery(bool asNoTracking = false, bool includeDeleted = false)
+    private IQueryable<Dream> GetFullQuery(
+        bool asNoTracking = false,
+        bool includeDeleted = false,
+        bool includeApplicationFields = false)
     {
         int cloudId = cloudNameService.CloudID;
 
@@ -452,6 +519,15 @@ public class DreamService(
             .Include(d => d.Funds).ThenInclude(d => d.User)
             .Include(d => d.Tags)
             .Where(d => d.CloudID == cloudId);
+
+        if (includeApplicationFields)
+        {
+            query = query
+                .Include(d => d.ApplicationAnswers)
+                .Include(d => d.Cloud)
+                    .ThenInclude(cloud => cloud.DreamApplicationFields)
+                .AsSplitQuery();
+        }
 
         return asNoTracking ? query.AsNoTracking() : query;
     }
