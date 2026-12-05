@@ -13,7 +13,7 @@ public class DreamApplicationField
     public string Title { get; set; } = string.Empty;
 
     [MaxLength(500)]
-    public string HelpText { get; set; } = string.Empty;
+    public string? HelpText { get; set; }
 
     public int MaxCharacters { get; set; }
 

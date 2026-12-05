@@ -289,7 +289,6 @@ namespace Borderland.Dreams.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("HelpText")
-                        .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 

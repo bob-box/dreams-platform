@@ -11,7 +11,7 @@ public class DreamApplicationFieldViewModel
     public string Title { get; set; } = string.Empty;
 
     [StringLength(500)]
-    public string HelpText { get; set; } = string.Empty;
+    public string? HelpText { get; set; }
 
     [Range(1, 100000)]
     [Display(Name = "Maximum characters")]

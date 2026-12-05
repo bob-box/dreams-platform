@@ -11,6 +11,8 @@ using Ganss.Xss;
 using Hangfire;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,6 +20,41 @@ namespace Borderland.Dreams.Tests;
 
 public class DreamApplicationFieldTests
 {
+    [Fact]
+    public async Task HelpTextIsOptionalInApplicationFields()
+    {
+        var metadataServiceCollection = new ServiceCollection();
+        metadataServiceCollection.AddLogging();
+        metadataServiceCollection.AddControllersWithViews();
+        using var metadataServices = metadataServiceCollection.BuildServiceProvider();
+        var metadataProvider = metadataServices.GetRequiredService<IModelMetadataProvider>();
+        Assert.False(metadataProvider
+            .GetMetadataForProperty(typeof(DreamApplicationFieldViewModel), nameof(DreamApplicationFieldViewModel.HelpText))
+            .IsRequired);
+
+        await using var database = new FundingTestDatabase();
+        await using var scope = database.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await context.Database.EnsureCreatedAsync();
+
+        var cloud = new Cloud { Name = "Cloud", Slug = "cloud" };
+        context.Cloud.Add(cloud);
+        await context.SaveChangesAsync();
+
+        context.DreamApplicationField.Add(new DreamApplicationField
+        {
+            CloudID = cloud.ID,
+            Title = "Project details",
+            HelpText = null,
+            MaxCharacters = 100
+        });
+        await context.SaveChangesAsync();
+
+        Assert.Null(await context.DreamApplicationField
+            .Select(field => field.HelpText)
+            .SingleAsync());
+    }
+
     [Fact]
     public async Task FieldsAreCloudScopedOrderedAndDeletedWithTheirAnswers()
     {
