@@ -6,7 +6,7 @@ public class FundViewModel
 {
     public int ID { get; set; }
     public int DreamID { get; set; }
-    public string UserID { get; set; }
+    public string? UserID { get; set; }
     public int? FundingRoundID { get; set; }
    
     [Range(0, double.MaxValue, ErrorMessage = "Please enter a valid non-negative amount")]
@@ -15,5 +15,5 @@ public class FundViewModel
     [DisplayFormat(DataFormatString = "{0:yyyy-MM-dd HH:mm}", ApplyFormatInEditMode = true)]
     public DateTime CreatedAt { get; set; }
 
-    public UserViewModel User { get; set; }
+    public UserViewModel? User { get; set; }
 }

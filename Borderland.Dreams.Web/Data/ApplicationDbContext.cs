@@ -129,6 +129,13 @@ public class ApplicationDbContext : IdentityDbContext<User>
             .HasIndex(x => new { x.UserID, x.CloudID })
             .IsUnique();
 
+        // Keep funding records when their funder account is removed.
+        modelBuilder.Entity<Fund>()
+            .HasOne(fund => fund.User)
+            .WithMany()
+            .HasForeignKey(fund => fund.UserID)
+            .OnDelete(DeleteBehavior.SetNull);
+
         // Support audit history queries by Cloud/time and by the audited entity and action.
         modelBuilder.Entity<AuditLogEntry>()
             .HasIndex(x => new { x.CloudID, x.CreatedAtUtc });

@@ -70,6 +70,7 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         registrations.AddScoped<ICloudService, CloudService>();
         registrations.AddScoped<ITagService, TagService>();
         registrations.AddScoped<IUserService, UserService>();
+        registrations.AddScoped<IUserDataDeletionService, UserDataDeletionService>();
         registrations.AddScoped<FundingRoundSchedulerService>();
         registrations.AddSingleton(backgroundJobClient);
         registrations.AddMemoryCache();

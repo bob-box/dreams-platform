@@ -16,7 +16,7 @@ public class FundMapper(IMapperFacade mapper, IAppTime appTime)
             FundingRoundID = model.FundingRoundID,
             Amount = model.Amount,
             CreatedAt = appTime.ToLocal(model.CreatedAtUtc),
-            User = mapper.ToViewModel(model.User)
+            User = model.User is null ? null : mapper.ToViewModel(model.User)
         };
     }
 

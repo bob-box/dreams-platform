@@ -460,7 +460,6 @@ namespace Borderland.Dreams.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("UserID")
-                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.HasKey("ID");
@@ -915,8 +914,7 @@ namespace Borderland.Dreams.Data.Migrations
                     b.HasOne("Borderland.Dreams.Models.User", "User")
                         .WithMany()
                         .HasForeignKey("UserID")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Dream");
 

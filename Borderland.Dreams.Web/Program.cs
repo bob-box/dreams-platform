@@ -85,6 +85,7 @@ builder.Services.AddScoped<IDreamService, DreamService>();
 builder.Services.AddScoped<ICommentService, CommentService>();
 builder.Services.AddScoped<IDreamFundingService, DreamFundingService>();
 builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddScoped<IUserDataDeletionService, UserDataDeletionService>();
 builder.Services.AddScoped<ICloudService, CloudService>();
 builder.Services.AddScoped<IDreamApplicationFieldService, DreamApplicationFieldService>();
 builder.Services.AddScoped<IAuditLogService, AuditLogService>();
