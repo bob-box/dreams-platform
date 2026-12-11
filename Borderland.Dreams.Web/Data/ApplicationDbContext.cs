@@ -15,7 +15,7 @@ public class ApplicationDbContext : IdentityDbContext<User>
     internal IServiceProvider ApplicationServiceProvider { get; }
 
     public ApplicationDbContext(
-        DbContextOptions<ApplicationDbContext> options,
+        DbContextOptions options,
         IAppTime appTime,
         IHttpContextAccessor httpContextAccessor,
         IServiceProvider applicationServiceProvider)

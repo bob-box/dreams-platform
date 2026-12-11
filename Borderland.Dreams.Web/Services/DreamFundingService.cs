@@ -18,7 +18,7 @@ public class DreamFundingService(
 {
     public async Task<FundDreamServiceResult> GetFundingModal(int dreamId, string userId)
     {
-        var (round, error) = await GetFundableRound(dreamId);
+        var (round, error) = await GetActiveFundingRound(dreamId);
         if (error != null) return error;
 
         var membershipError = await CheckMembership(userId);
@@ -53,16 +53,17 @@ public class DreamFundingService(
         if (amountToFund <= 0)
             return new FundDreamServiceResult(FundDreamServiceStatus.InvalidAmount, "Amount must be positive.");
 
-        var (round, roundError) = await GetFundableRound(dreamId);
-        if (roundError != null) return roundError;
-
         var membershipError = await CheckMembership(userId);
         if (membershipError != null) return membershipError;
 
-        var activeRound = round!;
-        // Hold the SQLite writer lock while checking current balances and recording the contribution.
-        // Membership verification above can call an external service and must finish before taking the lock.
+        // Membership verification may call an external service, so acquire database locks only after it completes.
         await using var transaction = await context.Database.BeginTransactionAsync();
+        await DatabaseRowLocks.LockCloudAsync(context, cloudNameService.CloudID);
+        var (activeRound, roundError) = await GetActiveFundingRound(dreamId);
+        if (roundError != null)
+            return roundError;
+
+        await DatabaseRowLocks.LockWalletAsync(context, userId, cloudNameService.CloudID);
         var wallet = await WalletQuery(userId).SingleOrDefaultAsync();
         if (wallet == null) return WalletNotFound();
 
@@ -126,7 +127,7 @@ public class DreamFundingService(
     private static decimal GetRoundLimit(FundingRound round) =>
         round.AllocationPerUser * (round.MaxPercentagePerDream / 100m);
 
-    private async Task<(FundingRound? Round, FundDreamServiceResult? Error)> GetFundableRound(int dreamId)
+    private async Task<(FundingRound? Round, FundDreamServiceResult? Error)> GetActiveFundingRound(int dreamId)
     {
         var isFundable = await context.Dream.AnyAsync(d =>
             d.ID == dreamId && d.CloudID == cloudNameService.CloudID && d.Status == DreamStatus.Active);

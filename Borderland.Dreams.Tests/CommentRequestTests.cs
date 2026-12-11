@@ -6,8 +6,6 @@ using Borderland.Dreams.Controllers;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Enums;
 using Borderland.Dreams.Models;
-using Hangfire;
-using Hangfire.Storage.SQLite;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -33,7 +31,7 @@ public class CommentRequestTests
 
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await db.Database.MigrateAsync();
+            await db.Database.EnsureCreatedAsync();
             await DataSeeder.SeedAsync(scope.ServiceProvider);
             var admin = await db.Users.SingleAsync(user => user.Email == "admin@dreams.com");
             var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
@@ -82,7 +80,7 @@ public class CommentRequestTests
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
-            await db.Database.MigrateAsync();
+            await db.Database.EnsureCreatedAsync();
             await DataSeeder.SeedAsync(scope.ServiceProvider);
 
             var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
@@ -177,7 +175,7 @@ public class CommentRequestTests
             await using var app = WithIsolatedStorage(factory, directory);
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await db.Database.MigrateAsync();
+            await db.Database.EnsureCreatedAsync();
             await DataSeeder.SeedAsync(scope.ServiceProvider);
             var admin = await db.Users.SingleAsync(user => user.Email == "admin@dreams.com");
             var dream = await db.Dream.Include(dream => dream.Cloud).SingleAsync();
@@ -222,10 +220,6 @@ public class CommentRequestTests
             services.RemoveAll<IDbContextOptionsConfiguration<ApplicationDbContext>>();
             services.AddDbContext<ApplicationDbContext>(options =>
                 options.UseSqlite($"Data Source={Path.Combine(directory.FullName, "dreams.db")};Pooling=False"));
-            services.RemoveAll<JobStorage>();
-            services.AddSingleton<JobStorage>(_ => new SQLiteStorage(
-                Path.Combine(directory.FullName, "hangfire.db"),
-                new SQLiteStorageOptions { PoolSize = 0 }));
         });
     });
 

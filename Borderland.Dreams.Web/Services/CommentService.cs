@@ -81,7 +81,6 @@ public class CommentService(ApplicationDbContext context, IMapperFacade mapper, 
         if (bodyError != null)
             return new CommentServiceResult(CommentServiceStatus.InvalidBody, ErrorMessage: bodyError);
 
-        // Serialize parent validation and insertion with comment deletion in SQLite.
         await using var transaction = parentCommentId.HasValue
             ? await context.Database.BeginTransactionAsync()
             : null;

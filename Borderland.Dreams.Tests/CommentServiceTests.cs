@@ -139,7 +139,7 @@ public class CommentServiceTests
     [Fact]
     public async Task PostSavesTrimmedBodyWithUtcTimestamp()
     {
-        await using var database = await TestDatabase.Create(isMember: true, applyMigrations: true);
+        await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
 
         var result = await service.Post(database.DreamId, database.UserId, "  A thought  ");
@@ -290,7 +290,7 @@ public class CommentServiceTests
     [Fact]
     public async Task DeleteClearsBodyAndPreservesOriginalDeletionMetadataOnRetry()
     {
-        await using var database = await TestDatabase.Create(isMember: true, applyMigrations: true);
+        await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
         var posted = await service.Post(database.DreamId, database.UserId, "Private text");
         var commentId = posted.CommentId!.Value;
@@ -582,9 +582,7 @@ public class CommentServiceTests
             return userId;
         }
 
-        public static async Task<TestDatabase> Create(
-            bool isMember,
-            bool applyMigrations = false)
+        public static async Task<TestDatabase> Create(bool isMember)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -599,10 +597,7 @@ public class CommentServiceTests
                 appTime,
                 new HttpContextAccessor(),
                 new ServiceCollection().BuildServiceProvider());
-            if (applyMigrations)
-                await context.Database.MigrateAsync();
-            else
-                await context.Database.EnsureCreatedAsync();
+            await context.Database.EnsureCreatedAsync();
 
             var cloud = new Cloud
             {

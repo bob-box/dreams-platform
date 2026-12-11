@@ -45,6 +45,7 @@ Admin can
 ### Prerequisites
 
 - Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) version specified in [global.json](global.json). Run `dotnet --version` from the repository root to verify the selected SDK.
+- Install Docker Compose for the local PostgreSQL database.
 
 ### Build and Run
 
@@ -54,19 +55,69 @@ Admin can
     dotnet build
     ````
 
-2. Create/update database
+2. Start the local PostgreSQL database
     ```sh
-    dotnet ef database update
-    ````
-    Run this as a separate, one-at-a-time deployment/setup step before starting the app. The app does not apply migrations at startup.
+    docker compose up -d db
+    ```
 
-3. Run the app
+   Compose publishes PostgreSQL on `localhost:5433` (container port `5432`).
+
+3. Run the app. In Development it applies pending PostgreSQL migrations on startup.
     ````
-    dotnet run
+    dotnet run --project Borderland.Dreams.Web
     ````
+
+### Managing the local database
+
+Run these commands from the repository root. Docker Compose keeps the database data in the
+`postgres-data` volume. The development credentials are defined in [compose.yaml](compose.yaml)
+and should only be used locally.
+
+```sh
+# Start the database
+docker compose up -d db
+
+# Check whether it is running and healthy
+docker compose ps
+
+# Follow database logs (Ctrl+C stops following logs, not the database)
+docker compose logs -f db
+
+# Open a PostgreSQL shell
+docker compose exec db psql -U dreams -d dreams
+
+# Check readiness from inside the container
+docker compose exec db pg_isready -U dreams -d dreams
+
+# Stop and remove the container and network; keep the database volume
+docker compose down
+```
+
+The app connects from the host at `localhost:5433` (PostgreSQL listens on `5432` inside the
+container). The Development app applies pending migrations automatically at startup. To apply
+migrations without starting the app:
+
+```sh
+ASPNETCORE_ENVIRONMENT=Development dotnet ef database update \
+  --project Borderland.Dreams.Web \
+  --startup-project Borderland.Dreams.Web \
+  --context ApplicationDbContext
+```
+
+To recreate the database from scratch, remove the Compose volume:
+
+```sh
+docker compose down -v
+docker compose up -d db
+```
+
+**Warning:** `docker compose down -v` permanently deletes the local database and all its data.
+
+For Fly.io, attach a PostgreSQL database so Fly provides `DATABASE_URL`. The configured release command applies migrations before the new app version starts. Keep database credentials in Fly secrets, never in `fly.toml`.
 
 ### General info
-* SQLite database
+* PostgreSQL is used by the app in development and production.
+* Database-backed tests use SQLite in isolated test databases; they do not require PostgreSQL or Docker.
 * Using [Entity Framework (EF) Migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/?tabs=dotnet-core-cli) for database stuff
 * An admin and normal user is created in development mode (also some test data), see [DataSeeder.cs](Data/DataSeeder.cs)
 * More test data can be generated in the admin control panel menu

@@ -13,26 +13,38 @@ using Borderland.Dreams.FilterAttributes;
 using Borderland.Dreams.Utils;
 using Borderland.Dreams.Mappers;
 using Hangfire;
-using Hangfire.Storage.SQLite;
+using Hangfire.InMemory;
+using Hangfire.PostgreSql;
 using Microsoft.Extensions.Options;
 using Ganss.Xss;
 using Resend;
 
-var builder = WebApplication.CreateBuilder(args);
+var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(args.Where(argument => argument != "--migrate-only").ToArray());
 
 // Add services to the container.
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+    ?? builder.Configuration["DATABASE_URL"]
+    ?? throw new InvalidOperationException(
+        "Set ConnectionStrings:DefaultConnection or DATABASE_URL to a PostgreSQL connection string.");
+connectionString = PostgreSqlConnectionStringParser.Parse(connectionString);
 
-builder.Services.AddHangfire(configuration => configuration
-    .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
-    .UseSimpleAssemblyNameTypeSerializer()
-    .UseRecommendedSerializerSettings()
-    .UseSQLiteStorage());
-    
+builder.Services.AddHangfire(configuration =>
+{
+    configuration
+        .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+        .UseSimpleAssemblyNameTypeSerializer()
+        .UseRecommendedSerializerSettings();
+
+    if (builder.Environment.IsEnvironment("Testing"))
+        configuration.UseInMemoryStorage();
+    else
+        configuration.UsePostgreSqlStorage(options => options.UseNpgsqlConnection(connectionString));
+});
+
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
-    options.UseSqlite(connectionString);
+    options.UseNpgsql(connectionString);
 
     if (builder.Environment.IsDevelopment())
     {
@@ -129,6 +141,14 @@ builder.Logging.AddProvider(new InMemoryLoggerProvider(logStore));
 
 var app = builder.Build();
 
+if (migrateOnly)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await dbContext.Database.MigrateAsync();
+    return;
+}
+
 app.UseRequestLocalization(new RequestLocalizationOptions
 {
     DefaultRequestCulture = new Microsoft.AspNetCore.Localization.RequestCulture("sv-SE"),
@@ -138,20 +158,10 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
-    // Add development middleware that lets you apply pending EF Core migrations through the browser’s Database Error Page.
-    // It does not run migrations automatically when the app starts; it provides a way to trigger them after a migration-related database error.
     app.UseMigrationsEndPoint();
-    try
-    {
-        using var scope = app.Services.CreateScope();
-        var services = scope.ServiceProvider;
-        var dbContext = services.GetRequiredService<ApplicationDbContext>();
-        await dbContext.Database.MigrateAsync();
-    }
-    catch (Exception ex)
-    {
-        app.Logger.LogError(ex, "Database initialization failed.");
-    }
+    await using var scope = app.Services.CreateAsyncScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await dbContext.Database.MigrateAsync();
 }
 else
 {
