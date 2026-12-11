@@ -1,0 +1,27 @@
+description = "Run an extremely strict maintainability review for abstraction quality, giant files, and spaghetti-condition growth."
+
+prompt = """
+Perform an extremely strict maintainability review of the changes: {{args}}
+
+Focus on implementation quality, maintainability, abstraction quality, and codebase health.
+Search for 'code judo' moves: restructurings that preserve behavior while making the implementation dramatically simpler, smaller, more direct, and more elegant.
+
+Core Standards:
+0. Be ambitious about structural simplification. If you see a path to delete complexity rather than rearrange it, push hard for that path.
+1. Do not let a PR push a file from under 1k lines to over 1k lines without a very strong reason.
+2. Do not allow random spaghetti growth in existing code. Flag new ad-hoc conditionals, scattered special cases, or one-off branches.
+3. Bias toward cleaning the design, not just accepting working code.
+4. Prefer direct, boring, maintainable code over hacky or magical code.
+5. Push hard on type and boundary cleanliness when they affect maintainability.
+6. Keep logic in the canonical layer and reuse existing helpers.
+7. Treat unnecessary sequential orchestration and non-atomic updates as design smells when the cleaner structure is obvious.
+
+Prioritize findings in this order:
+1. Structural code-quality regressions
+2. Missed opportunities for dramatic simplification / code-judo restructuring
+3. Spaghetti / branching complexity increases
+4. Boundary / abstraction / type-contract problems that make the code harder to reason about
+5. File-size and decomposition concerns
+6. Modularity and abstraction issues
+7. Legibility and maintainability concerns
+"""
