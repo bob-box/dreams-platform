@@ -18,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Borderland.Dreams.Tests;
 
+[Collection("WebApplicationFactory")]
 public class CommentRequestTests
 {
     private const string RateLimitMessage = "Please wait a minute before posting another comment.";
