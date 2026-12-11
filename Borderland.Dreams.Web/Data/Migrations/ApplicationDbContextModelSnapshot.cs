@@ -441,6 +441,34 @@ namespace Borderland.Dreams.Data.Migrations
                     b.ToTable("Expense");
                 });
 
+            modelBuilder.Entity("Borderland.Dreams.Models.FavoriteDream", b =>
+                {
+                    b.Property<int>("ID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DreamID")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserID")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ID");
+
+                    b.HasIndex("DreamID");
+
+                    b.HasIndex("UserID", "CreatedAtUtc");
+
+                    b.HasIndex("UserID", "DreamID")
+                        .IsUnique();
+
+                    b.ToTable("FavoriteDream");
+                });
+
             modelBuilder.Entity("Borderland.Dreams.Models.Fund", b =>
                 {
                     b.Property<int>("ID")
@@ -898,6 +926,25 @@ namespace Borderland.Dreams.Data.Migrations
                         .HasForeignKey("DreamID")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Borderland.Dreams.Models.FavoriteDream", b =>
+                {
+                    b.HasOne("Borderland.Dreams.Models.Dream", "Dream")
+                        .WithMany()
+                        .HasForeignKey("DreamID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Borderland.Dreams.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Dream");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Borderland.Dreams.Models.Fund", b =>
