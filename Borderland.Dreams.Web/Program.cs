@@ -9,6 +9,7 @@ using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Services;
 using Borderland.Dreams.Middleware;
 using Borderland.Dreams.Scheduling;
+using Borderland.Dreams.Extensions;
 using Borderland.Dreams.FilterAttributes;
 using Borderland.Dreams.Utils;
 using Borderland.Dreams.Mappers;
@@ -64,6 +65,8 @@ builder.Services.AddDefaultIdentity<User>(options =>
 })
     .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<ApplicationDbContext>();
+
+builder.Services.AddMedskapaAuthentication(builder.Configuration);
 
 builder.Services.AddRateLimiter(options =>
     options.AddPolicy<string, CommentPostingRateLimitPolicy>(CommentPostingRateLimitPolicy.Name));
