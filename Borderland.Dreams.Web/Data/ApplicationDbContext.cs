@@ -39,6 +39,7 @@ public class ApplicationDbContext : IdentityDbContext<User>
     public DbSet<AuditLogEntry> AuditLog { get; set; } = default!;
     public DbSet<EmailSettings> EmailSettings { get; set; } = default!;
     public DbSet<Email> Email { get; set; } = default!;
+    public DbSet<FavoriteDream> FavoriteDream { get; set; } = default!;
 
     protected override async void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -157,6 +158,26 @@ public class ApplicationDbContext : IdentityDbContext<User>
             .WithMany(comment => comment.Replies)
             .HasForeignKey(comment => comment.ParentCommentID)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // Keep private user favorites hidden when the Dream or its Cloud is soft-deleted,
+        // and omit FavoriteDream from GetAuditEntityInfo so favorites remain private.
+        modelBuilder.Entity<FavoriteDream>()
+            .HasQueryFilter(favorite => !favorite.Dream.IsDeleted && !favorite.Dream.Cloud.IsDeleted);
+        modelBuilder.Entity<FavoriteDream>()
+            .HasIndex(favorite => new { favorite.UserID, favorite.DreamID })
+            .IsUnique();
+        modelBuilder.Entity<FavoriteDream>()
+            .HasIndex(favorite => new { favorite.UserID, favorite.CreatedAtUtc });
+        modelBuilder.Entity<FavoriteDream>()
+            .HasOne(favorite => favorite.Dream)
+            .WithMany()
+            .HasForeignKey(favorite => favorite.DreamID)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<FavoriteDream>()
+            .HasOne(favorite => favorite.User)
+            .WithMany()
+            .HasForeignKey(favorite => favorite.UserID)
+            .OnDelete(DeleteBehavior.Cascade);
 
         base.OnModelCreating(modelBuilder);
     }
