@@ -32,7 +32,7 @@ public class CommentRequestTests
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             await db.Database.EnsureCreatedAsync();
-            await DataSeeder.SeedAsync(scope.ServiceProvider);
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
             var admin = await db.Users.SingleAsync(user => user.Email == "admin@dreams.com");
             var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
             var dream = await db.Dream.Include(dream => dream.Cloud).SingleAsync();
@@ -81,7 +81,7 @@ public class CommentRequestTests
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
             await db.Database.EnsureCreatedAsync();
-            await DataSeeder.SeedAsync(scope.ServiceProvider);
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
 
             var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
             var dream = await db.Dream.Include(dream => dream.Cloud).SingleAsync();
@@ -176,7 +176,7 @@ public class CommentRequestTests
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             await db.Database.EnsureCreatedAsync();
-            await DataSeeder.SeedAsync(scope.ServiceProvider);
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
             var admin = await db.Users.SingleAsync(user => user.Email == "admin@dreams.com");
             var dream = await db.Dream.Include(dream => dream.Cloud).SingleAsync();
             var dreamPath = $"/{dream.Cloud.Slug}/dream/details/{dream.ID}";
@@ -209,6 +209,91 @@ public class CommentRequestTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private static async Task SeedCommentTestDataAsync(IServiceProvider services)
+    {
+        var db = services.GetRequiredService<ApplicationDbContext>();
+        var userManager = services.GetRequiredService<UserManager<User>>();
+        var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
+
+        foreach (var roleName in new[] { Constants.AdminRole, Constants.MemberRole })
+        {
+            var roleResult = await roleManager.CreateAsync(new IdentityRole(roleName));
+            Assert.True(roleResult.Succeeded, string.Join("; ", roleResult.Errors.Select(error => error.Description)));
+        }
+
+        var admin = await CreateCommentTestUserAsync(userManager, roleName: Constants.AdminRole,
+            email: "admin@dreams.com", name: "Admin User");
+        var member = await CreateCommentTestUserAsync(userManager, roleName: Constants.MemberRole,
+            email: "user@dreams.com", name: "Test User");
+
+        var tag = new Tag { Title = "test tag 1" };
+        var descriptionField = new DreamApplicationField
+        {
+            Title = "Description",
+            MaxCharacters = 10000,
+            DisplayOrder = 0
+        };
+        var cloud = new Cloud
+        {
+            Name = "test",
+            Slug = "test",
+            TotalFundsAvailable = 1000m,
+            DreamApplicationFields = [descriptionField],
+            Tags = [tag]
+        };
+        db.Cloud.Add(cloud);
+        await db.SaveChangesAsync();
+
+        var dream = new Dream
+        {
+            CloudID = cloud.ID,
+            Name = "Test Dream",
+            Status = DreamStatus.Active,
+            Tags = [tag],
+            ApplicationAnswers =
+            [
+                new DreamApplicationAnswer
+                {
+                    FieldID = descriptionField.ID,
+                    Value = "This is a test dream used for comment request tests."
+                }
+            ],
+            Dreamers = [new Dreamer { UserID = member.Id, IsMainDreamer = true }]
+        };
+        db.Dream.Add(dream);
+        await db.SaveChangesAsync();
+
+        foreach (var user in new[] { admin, member })
+        {
+            var claimResult = await userManager.AddClaimAsync(
+                user, new Claim(Constants.JOINED_CLOUD_CLAIM, cloud.ID.ToString()));
+            Assert.True(claimResult.Succeeded, string.Join("; ", claimResult.Errors.Select(error => error.Description)));
+        }
+
+        db.Wallet.AddRange(
+            new Wallet { UserID = admin.Id, CloudID = cloud.ID },
+            new Wallet { UserID = member.Id, CloudID = cloud.ID });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<User> CreateCommentTestUserAsync(
+        UserManager<User> userManager, string roleName, string email, string name)
+    {
+        var user = new User
+        {
+            UserName = email,
+            Email = email,
+            Name = name,
+            EmailConfirmed = true
+        };
+        var createResult = await userManager.CreateAsync(user, "password1");
+        Assert.True(createResult.Succeeded, string.Join("; ", createResult.Errors.Select(error => error.Description)));
+
+        var roleResult = await userManager.AddToRoleAsync(user, roleName);
+        Assert.True(roleResult.Succeeded, string.Join("; ", roleResult.Errors.Select(error => error.Description)));
+        return user;
     }
 
     private static WebApplicationFactory<CommentController> WithIsolatedStorage(

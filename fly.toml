@@ -4,7 +4,7 @@
 #
 
 app = 'dreams-test'
-primary_region = 'arn'
+primary_region = 'ams'
 
 [deploy]
   # Fly runs this once before deployment to apply migrations, then exits without starting the web server.

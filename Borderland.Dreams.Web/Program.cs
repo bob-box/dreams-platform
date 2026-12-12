@@ -20,7 +20,18 @@ using Ganss.Xss;
 using Resend;
 
 var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(args.Where(argument => argument != "--migrate-only").ToArray());
+var bootstrapProduction = args.Contains("--bootstrap-production", StringComparer.Ordinal);
+if (migrateOnly && bootstrapProduction)
+{
+    throw new InvalidOperationException("Run --migrate-only and --bootstrap-production separately.");
+}
+
+var builder = WebApplication.CreateBuilder(args.Where(argument =>
+    argument != "--migrate-only" && argument != "--bootstrap-production").ToArray());
+if (bootstrapProduction && !builder.Environment.IsProduction())
+{
+    throw new InvalidOperationException("--bootstrap-production can only run in the Production environment.");
+}
 
 // Add services to the container.
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
@@ -45,14 +56,6 @@ builder.Services.AddHangfire(configuration =>
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     options.UseNpgsql(connectionString);
-
-    if (builder.Environment.IsDevelopment())
-    {
-        options
-            .UseSeeding((context, _) => DataSeeder.Seed((ApplicationDbContext)context))
-            .UseAsyncSeeding((context, _, _) =>
-                DataSeeder.SeedAsync(((ApplicationDbContext)context).ApplicationServiceProvider));
-    }
 });
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 builder.Services.AddMemoryCache();
@@ -140,6 +143,25 @@ builder.Services.AddSingleton(logStore);
 builder.Logging.AddProvider(new InMemoryLoggerProvider(logStore));
 
 var app = builder.Build();
+
+if (bootstrapProduction)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await dbContext.Database.MigrateAsync();
+
+    var created = await ProductionBootstrapper.CreateInitialAdminAsync(
+        dbContext,
+        scope.ServiceProvider.GetRequiredService<UserManager<User>>(),
+        scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>(),
+        builder.Configuration["ProductionBootstrap:AdminEmail"],
+        builder.Configuration["ProductionBootstrap:AdminPassword"]);
+
+    Console.WriteLine(created
+        ? "Production bootstrap created the initial admin account."
+        : "Production bootstrap found the initial admin account already configured.");
+    return;
+}
 
 if (migrateOnly)
 {

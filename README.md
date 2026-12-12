@@ -62,7 +62,7 @@ Admin can
 
    Compose publishes PostgreSQL on `localhost:5433` (container port `5432`).
 
-3. Run the app. In Development it applies pending PostgreSQL migrations on startup.
+3. Run the app. In Development it applies pending PostgreSQL migrations on startup, but does not insert sample data.
     ````
     dotnet run --project Borderland.Dreams.Web
     ````
@@ -104,6 +104,14 @@ ASPNETCORE_ENVIRONMENT=Development dotnet ef database update \
   --context ApplicationDbContext
 ```
 
+To insert development sample data after migrations have been applied, run this from the repository root:
+
+```sh
+docker compose exec -T db psql -U dreams -d dreams < Borderland.Dreams.Web/Data/DevelopmentSeed.sql
+```
+
+The script is PostgreSQL-specific and safe to rerun. It creates `admin@dreams.com` and `user@dreams.com` with password `password1`, a test Cloud and Dream. These credentials and records are for local development only.
+
 To recreate the database from scratch, remove the Compose volume:
 
 ```sh
@@ -115,10 +123,36 @@ docker compose up -d db
 
 For Fly.io, attach a PostgreSQL database so Fly provides `DATABASE_URL`. The configured release command applies migrations before the new app version starts. Keep database credentials in Fly secrets, never in `fly.toml`.
 
+#### Initial production admin
+
+The normal Fly deployment only applies migrations; it does not create development users or demo data. To create the first production admin, replace the example values below and run this from the repository root to temporarily set the Fly secrets `ProductionBootstrap__AdminEmail` and `ProductionBootstrap__AdminPassword`:
+
+```sh
+fly secrets set \
+  ProductionBootstrap__AdminEmail="admin@example.com" \
+  ProductionBootstrap__AdminPassword="replace-with-a-strong-password"
+```
+
+Then run this once from the repository root:
+
+```sh
+fly ssh console -C 'dotnet Borderland.Dreams.Web.dll --bootstrap-production'
+```
+
+The command is restricted to the Production environment, applies pending migrations, and creates only the admin account. It is safe to repeat for the same admin email: it will not change that user's password. If that email already belongs to a non-admin account, the command stops without promoting it.
+
+Remove the two temporary secrets after a successful bootstrap:
+
+```sh
+fly secrets unset ProductionBootstrap__AdminEmail ProductionBootstrap__AdminPassword
+```
+
+Do not use the development seeder for production; it creates test users and demo data.
+
 ### General info
 * PostgreSQL is used by the app in development and production.
 * Database-backed tests use SQLite in isolated test databases; they do not require PostgreSQL or Docker.
 * Using [Entity Framework (EF) Migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/?tabs=dotnet-core-cli) for database stuff
-* An admin and normal user is created in development mode (also some test data), see [DataSeeder.cs](Data/DataSeeder.cs)
+* Optional local sample users and data can be inserted with [DevelopmentSeed.sql](Borderland.Dreams.Web/Data/DevelopmentSeed.sql).
 * More test data can be generated in the admin control panel menu
 * Text editor for page info and dream description [Wysi](https://wysi.js.org) is a simple WYSIWYG text editor (What You See Is What You Get)

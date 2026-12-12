@@ -595,8 +595,7 @@ public class CommentServiceTests
             var context = new ApplicationDbContext(
                 options,
                 appTime,
-                new HttpContextAccessor(),
-                new ServiceCollection().BuildServiceProvider());
+                new HttpContextAccessor());
             await context.Database.EnsureCreatedAsync();
 
             var cloud = new Cloud

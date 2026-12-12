@@ -12,18 +12,15 @@ public class ApplicationDbContext : IdentityDbContext<User>
 {
     private readonly IAppTime _appTime;
     private readonly IHttpContextAccessor _httpContextAccessor;
-    internal IServiceProvider ApplicationServiceProvider { get; }
 
     public ApplicationDbContext(
         DbContextOptions options,
         IAppTime appTime,
-        IHttpContextAccessor httpContextAccessor,
-        IServiceProvider applicationServiceProvider)
+        IHttpContextAccessor httpContextAccessor)
         : base(options)
     {
         _appTime = appTime;
         _httpContextAccessor = httpContextAccessor;
-        ApplicationServiceProvider = applicationServiceProvider;
         ValidateCreatedAtInterfaces();
     }
 
