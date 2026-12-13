@@ -7,8 +7,68 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Borderland.Dreams.Tests;
 
-public class ProductionBootstrapperTests
+public class InitialAdminBootstrapperTests
 {
+    [Fact]
+    public void ParseArgumentsRemovesStartupFlagsAndPreservesApplicationArguments()
+    {
+        var options = InitialAdminBootstrapper.ParseArguments(
+            ["--bootstrap-staging", "--urls", "http://localhost:5000"]);
+
+        Assert.False(options.MigrateOnly);
+        Assert.True(options.BootstrapStaging);
+        Assert.False(options.BootstrapProduction);
+        Assert.Equal(new[] { "--urls", "http://localhost:5000" }, options.ApplicationArguments);
+    }
+
+    [Fact]
+    public void ParseArgumentsRejectsCombiningMigrationAndBootstrap()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InitialAdminBootstrapper.ParseArguments(["--migrate-only", "--bootstrap-staging"]));
+    }
+
+    [Fact]
+    public void SelectsProductionConfigurationOnlyInProduction()
+    {
+        var section = InitialAdminBootstrapper.GetConfigurationSection("Production", true, false);
+
+        Assert.Equal("ProductionBootstrap", section);
+    }
+
+    [Fact]
+    public void SelectsStagingConfigurationOnlyInStaging()
+    {
+        var section = InitialAdminBootstrapper.GetConfigurationSection("Staging", false, true);
+
+        Assert.Equal("StagingBootstrap", section);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Staging")]
+    public void ProductionBootstrapRejectsOtherEnvironments(string environmentName)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InitialAdminBootstrapper.GetConfigurationSection(environmentName, true, false));
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Production")]
+    public void StagingBootstrapRejectsOtherEnvironments(string environmentName)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InitialAdminBootstrapper.GetConfigurationSection(environmentName, false, true));
+    }
+
+    [Fact]
+    public void RejectsConflictingBootstrapModes()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InitialAdminBootstrapper.GetConfigurationSection("Staging", true, true));
+    }
+
     [Fact]
     public async Task CreatesAdminAndRepeatedRunDoesNotChangeItsPassword()
     {
@@ -20,7 +80,7 @@ public class ProductionBootstrapperTests
         var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
         await context.Database.EnsureCreatedAsync();
 
-        var created = await ProductionBootstrapper.CreateInitialAdminAsync(
+        var created = await InitialAdminBootstrapper.CreateInitialAdminAsync(
             context, userManager, roleManager, "admin@example.com", "first-password");
 
         Assert.True(created);
@@ -30,7 +90,7 @@ public class ProductionBootstrapperTests
         Assert.True(await userManager.IsInRoleAsync(admin, Constants.AdminRole));
         Assert.True(await userManager.CheckPasswordAsync(admin, "first-password"));
 
-        var createdAgain = await ProductionBootstrapper.CreateInitialAdminAsync(
+        var createdAgain = await InitialAdminBootstrapper.CreateInitialAdminAsync(
             context, userManager, roleManager, "admin@example.com", "replacement-password");
 
         Assert.False(createdAgain);
@@ -58,7 +118,7 @@ public class ProductionBootstrapperTests
         Assert.True((await userManager.CreateAsync(existingUser, "existing-password")).Succeeded);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ProductionBootstrapper.CreateInitialAdminAsync(
+            InitialAdminBootstrapper.CreateInitialAdminAsync(
                 context, userManager, roleManager, "existing@example.com", "bootstrap-password"));
 
         Assert.False(await userManager.IsInRoleAsync(existingUser, Constants.AdminRole));
@@ -66,7 +126,7 @@ public class ProductionBootstrapperTests
     }
 
     [Fact]
-    public async Task RequiresPasswordBeforeCreatingAnyProductionRecords()
+    public async Task RequiresPasswordBeforeCreatingAnyBootstrapRecords()
     {
         await using var database = new FundingTestDatabase();
         await using var scope = database.CreateScope();
@@ -77,7 +137,7 @@ public class ProductionBootstrapperTests
         await context.Database.EnsureCreatedAsync();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ProductionBootstrapper.CreateInitialAdminAsync(
+            InitialAdminBootstrapper.CreateInitialAdminAsync(
                 context, userManager, roleManager, "admin@example.com", null));
 
         Assert.Null(await userManager.FindByEmailAsync("admin@example.com"));

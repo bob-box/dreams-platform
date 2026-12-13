@@ -1,10 +1,12 @@
-# fly.toml app configuration file generated for dreams-test on 2026-12-08T22:53:48+01:00
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
 
-app = 'dreams-test'
+app = 'dreams-prod'
 primary_region = 'ams'
+
+[env]
+  ASPNETCORE_ENVIRONMENT = 'Production'
 
 [deploy]
   # Fly runs this once before deployment to apply migrations, then exits without starting the web server.
@@ -13,9 +15,8 @@ primary_region = 'ams'
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = 'stop'
-  auto_start_machines = true
-  min_machines_running = 0
+  auto_stop_machines = 'off'
+  auto_start_machines = false
   processes = ['app']
 
 [[vm]]

@@ -115,44 +115,55 @@ The script is PostgreSQL-specific and safe to rerun. It creates `admin@dreams.co
 To recreate the database from scratch, remove the Compose volume:
 
 ```sh
+# Warning:** `docker compose down -v` permanently deletes the local database and all its data.
 docker compose down -v
 docker compose up -d db
 ```
 
-**Warning:** `docker compose down -v` permanently deletes the local database and all its data.
+## Deployment
+### Fly.io staging deployment
+Uses [fly.staging.toml](fly.staging.toml) configuration and deploys in Amsterdam with a single 512 MB RAM machine, and autostop **enabled** to reduce cost. Database migrations are run before a new app version starts.
+Follow Fly.io's documentation to [create an app](https://docs.fly.io/launch/create/), [configure it](https://docs.fly.io/reference/configuration/), and [deploy it](https://docs.fly.io/launch/deploy/). 
 
-For Fly.io, attach a PostgreSQL database so Fly provides `DATABASE_URL`. The configured release command applies migrations before the new app version starts. Keep database credentials in Fly secrets, never in `fly.toml`.
+Configure the app's `DATABASE_URL` to connect to that database. See Fly.io's [Managed Postgres documentation](https://docs.fly.io/postgres/) for database and connection setup.
+Also set these app configuration values as [Fly secrets](https://docs.fly.io/apps/secrets/) or environment variables:
 
-#### Initial production admin
+- `StagingBootstrap__AdminEmail`
+- `StagingBootstrap__AdminPassword`
+- `Resend__ApiKey` (optional; only needed if staging should send email)
 
-The normal Fly deployment only applies migrations; it does not create development users or demo data. To create the first production admin, replace the example values below and run this from the repository root to temporarily set the Fly secrets `ProductionBootstrap__AdminEmail` and `ProductionBootstrap__AdminPassword`:
-
-```sh
-fly secrets set \
-  ProductionBootstrap__AdminEmail="admin@example.com" \
-  ProductionBootstrap__AdminPassword="replace-with-a-strong-password"
-```
-
-Then run this once from the repository root:
+After deploying, run the staging bootstrapper:
 
 ```sh
-fly ssh console -C 'dotnet Borderland.Dreams.Web.dll --bootstrap-production'
+fly ssh console --app dreams-prod --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-staging'
 ```
 
-The command is restricted to the Production environment, applies pending migrations, and creates only the admin account. It is safe to repeat for the same admin email: it will not change that user's password. If that email already belongs to a non-admin account, the command stops without promoting it.
+This command is restricted to the Staging environment, applies pending migrations, and creates only the initial admin account. Remove the temporary bootstrap email and password settings after a successful run. If staging sends email, also configure a verified sender in **Admin Control Panel → Site-wide settings → Email**.
 
-Remove the two temporary secrets after a successful bootstrap:
+### Fly.io production deployment
+Uses [fly.production.toml](fly.production.toml) for deployment in Amsterdam (`ams`) with two 1 GB RAM machines, and autostop **disabled**. Database migrations are run before a new app version starts.  
+Follow Fly.io's documentation to [create an app](https://docs.fly.io/launch/create/), [configure it](https://docs.fly.io/reference/configuration/), [deploy it](https://docs.fly.io/launch/deploy/), and [scale the number of Machines](https://docs.fly.io/launch/scale-count/). 
 
+Configure the app's `DATABASE_URL` to connect to that database. See Fly.io's [Managed Postgres documentation](https://docs.fly.io/postgres/) for database and connection setup.
+Also set these app configuration values as [Fly secrets](https://docs.fly.io/apps/secrets/) or environment variables:
+
+- `ProductionBootstrap__AdminEmail`
+- `ProductionBootstrap__AdminPassword`
+- `Resend__ApiKey` (needed for email-dependent workflows)
+
+After deploying, run the staging bootstrapper
 ```sh
-fly secrets unset ProductionBootstrap__AdminEmail ProductionBootstrap__AdminPassword
+fly ssh console --app dreams-prod --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-production'
 ```
 
-Do not use the development seeder for production; it creates test users and demo data.
+This command is restricted to the Production environment, applies pending migrations, and creates only the initial admin account. It is safe to repeat for the same admin email: it will not change that user's password. If that email already belongs to a non-admin account, the command stops without promoting it. Remove the temporary bootstrap email and password settings after a successful run.
 
-### General info
-* PostgreSQL is used by the app in development and production.
+After signing in as the initial admin, configure the verified Resend sender address/name in **Admin Control Panel → Site-wide settings → Email**. Do not use the development seeder for production; it creates test users and demo data.
+
+## General info
+* PostgreSQL is used by the app in development and production. See the docker file [compose.yaml](compose.yaml).
 * Database-backed tests use SQLite in isolated test databases; they do not require PostgreSQL or Docker.
 * Using [Entity Framework (EF) Migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/?tabs=dotnet-core-cli) for database stuff
 * Optional local sample users and data can be inserted with [DevelopmentSeed.sql](Borderland.Dreams.Web/Data/DevelopmentSeed.sql).
-* More test data can be generated in the admin control panel menu
+* More test data can be generated in the admin control panel menu (in development only)
 * Text editor for page info and dream description [Wysi](https://wysi.js.org) is a simple WYSIWYG text editor (What You See Is What You Get)

@@ -14,6 +14,7 @@ public class TestDataController(
     TestDataService testDataService,
     IWebHostEnvironment environment) : Controller
 {
+    private bool IsEnabled => environment.IsDevelopment() || environment.IsEnvironment("Testing");
     private const string RunResultKey = "TestDataRunResult";
 
     public IActionResult Index()
@@ -62,6 +63,4 @@ public class TestDataController(
 
         return RedirectToAction(nameof(Index));
     }
-
-    private bool IsEnabled => environment.IsDevelopment() || environment.IsEnvironment("Testing");
 }
