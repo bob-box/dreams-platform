@@ -11,8 +11,6 @@ using Borderland.Dreams.Controllers;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Extensions;
 using Borderland.Dreams.Models;
-using Hangfire;
-using Hangfire.Storage.SQLite;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -424,10 +422,6 @@ public class MedskapaOidcAuthenticationTests
                     services.RemoveAll<IDbContextOptionsConfiguration<ApplicationDbContext>>();
                     services.AddDbContext<ApplicationDbContext>(options =>
                         options.UseSqlite($"Data Source={Path.Combine(directory.FullName, "dreams.db")};Pooling=False"));
-                    services.RemoveAll<JobStorage>();
-                    services.AddSingleton<JobStorage>(_ => new SQLiteStorage(
-                        Path.Combine(directory.FullName, "hangfire.db"),
-                        new SQLiteStorageOptions { PoolSize = 0 }));
 
                     if (backchannelHandler is not null)
                     {
@@ -453,7 +447,7 @@ public class MedskapaOidcAuthenticationTests
 
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await db.Database.MigrateAsync();
+            await db.Database.EnsureCreatedAsync();
 
             harnessRef = new OidcTestHarness(directory, rootFactory, app);
             return harnessRef;

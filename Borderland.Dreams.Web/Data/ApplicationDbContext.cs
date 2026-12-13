@@ -12,18 +12,15 @@ public class ApplicationDbContext : IdentityDbContext<User>
 {
     private readonly IAppTime _appTime;
     private readonly IHttpContextAccessor _httpContextAccessor;
-    internal IServiceProvider ApplicationServiceProvider { get; }
 
     public ApplicationDbContext(
-        DbContextOptions<ApplicationDbContext> options,
+        DbContextOptions options,
         IAppTime appTime,
-        IHttpContextAccessor httpContextAccessor,
-        IServiceProvider applicationServiceProvider)
+        IHttpContextAccessor httpContextAccessor)
         : base(options)
     {
         _appTime = appTime;
         _httpContextAccessor = httpContextAccessor;
-        ApplicationServiceProvider = applicationServiceProvider;
         ValidateCreatedAtInterfaces();
     }
 
@@ -42,6 +39,7 @@ public class ApplicationDbContext : IdentityDbContext<User>
     public DbSet<AuditLogEntry> AuditLog { get; set; } = default!;
     public DbSet<EmailSettings> EmailSettings { get; set; } = default!;
     public DbSet<Email> Email { get; set; } = default!;
+    public DbSet<FavoriteDream> FavoriteDream { get; set; } = default!;
 
     protected override async void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -129,6 +127,13 @@ public class ApplicationDbContext : IdentityDbContext<User>
             .HasIndex(x => new { x.UserID, x.CloudID })
             .IsUnique();
 
+        // Keep funding records when their funder account is removed.
+        modelBuilder.Entity<Fund>()
+            .HasOne(fund => fund.User)
+            .WithMany()
+            .HasForeignKey(fund => fund.UserID)
+            .OnDelete(DeleteBehavior.SetNull);
+
         // Support audit history queries by Cloud/time and by the audited entity and action.
         modelBuilder.Entity<AuditLogEntry>()
             .HasIndex(x => new { x.CloudID, x.CreatedAtUtc });
@@ -153,6 +158,26 @@ public class ApplicationDbContext : IdentityDbContext<User>
             .WithMany(comment => comment.Replies)
             .HasForeignKey(comment => comment.ParentCommentID)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // Keep private user favorites hidden when the Dream or its Cloud is soft-deleted,
+        // and omit FavoriteDream from GetAuditEntityInfo so favorites remain private.
+        modelBuilder.Entity<FavoriteDream>()
+            .HasQueryFilter(favorite => !favorite.Dream.IsDeleted && !favorite.Dream.Cloud.IsDeleted);
+        modelBuilder.Entity<FavoriteDream>()
+            .HasIndex(favorite => new { favorite.UserID, favorite.DreamID })
+            .IsUnique();
+        modelBuilder.Entity<FavoriteDream>()
+            .HasIndex(favorite => new { favorite.UserID, favorite.CreatedAtUtc });
+        modelBuilder.Entity<FavoriteDream>()
+            .HasOne(favorite => favorite.Dream)
+            .WithMany()
+            .HasForeignKey(favorite => favorite.DreamID)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<FavoriteDream>()
+            .HasOne(favorite => favorite.User)
+            .WithMany()
+            .HasForeignKey(favorite => favorite.UserID)
+            .OnDelete(DeleteBehavior.Cascade);
 
         base.OnModelCreating(modelBuilder);
     }

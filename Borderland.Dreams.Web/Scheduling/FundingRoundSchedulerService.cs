@@ -89,6 +89,7 @@ public class FundingRoundSchedulerService(
             return;
         }
 
+        await LockCloudForFundingAsync(context, fundingRound);
         var utcNow = appTime.UtcNow;
         if (fundingRound.StartedAtUtc != null || fundingRound.ProcessedDateUtc != null ||
             utcNow < fundingRound.StartDateUtc || utcNow >= fundingRound.EndDateUtc)
@@ -101,7 +102,6 @@ public class FundingRoundSchedulerService(
             .OrderBy(round => round.EndDateUtc)
             .ToListAsync();
 
-        // Keep settlement and allocation under the same SQLite writer lock.
         var walletOwnerId = await GetWalletOwnerId(context, cloud.ID);
         foreach (var precedingRound in precedingRounds)
             await SettleRound(context, precedingRound, walletOwnerId, utcNow);
@@ -142,6 +142,8 @@ public class FundingRoundSchedulerService(
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await using var transaction = await context.Database.BeginTransactionAsync();
         var fundingRound = await GetFundingRoundForAllocationAsync(context, fundingRoundId);
+        if (fundingRound != null)
+            await LockCloudForFundingAsync(context, fundingRound);
         var utcNow = appTime.UtcNow;
         if (fundingRound == null || fundingRound.ProcessedDateUtc != null || utcNow < fundingRound.EndDateUtc)
             return;
@@ -180,11 +182,23 @@ public class FundingRoundSchedulerService(
             await FinalizeActiveDreamsAsync(context, round.CloudID);
     }
 
-    private static Task<FundingRound?> GetFundingRoundForAllocationAsync(ApplicationDbContext context, int fundingRoundId)
+    private static async Task<FundingRound?> GetFundingRoundForAllocationAsync(
+        ApplicationDbContext context, int fundingRoundId)
     {
-        return context.FundingRound
+        await DatabaseRowLocks.LockFundingRoundAsync(context, fundingRoundId);
+
+        return await context.FundingRound
             .Include(round => round.Cloud)
             .SingleOrDefaultAsync(round => round.ID == fundingRoundId);
+    }
+
+    private static async Task LockCloudForFundingAsync(ApplicationDbContext context, FundingRound fundingRound)
+    {
+        if (context.Database.IsNpgsql())
+        {
+            await DatabaseRowLocks.LockCloudAsync(context, fundingRound.CloudID);
+            await context.Entry(fundingRound.Cloud).ReloadAsync();
+        }
     }
 
     private static Task<List<Wallet>> GetCloudWalletsAsync(ApplicationDbContext context, int cloudId)

@@ -17,6 +17,7 @@ namespace Borderland.Dreams.Controllers;
 public class DreamController(
     UserManager<User> userManager,
     IDreamService dreamService,
+    IFavoriteDreamService favoriteDreamService,
     IDreamFundingService dreamFundingService,
     ICommentService commentService,
     ICloudService cloudService,
@@ -80,6 +81,8 @@ public class DreamController(
             && isBeforeDreamEditDeadline;
         result.Dream.Comments = (await commentService.GetForDream(result.Dream.ID)).ToList();
         ViewBag.CurrentUserId = userId;
+        ViewBag.IsFavorited = !string.IsNullOrWhiteSpace(userId)
+            && await favoriteDreamService.IsFavoritedAsync(result.Dream.ID, userId);
         ViewBag.CanComment = !string.IsNullOrWhiteSpace(userId)
             && await cloudService.UserHasJoinedCloud(User);
 
@@ -536,6 +539,33 @@ public class DreamController(
             FundDreamServiceStatus.ExceedsRoundLimit => BadRequest(result.Message),
             FundDreamServiceStatus.NoActiveFundingRound => BadRequest(result.Message),
             _ => BadRequest("Unable to fund dream." + result.Message)
+        };
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SetFavorite(int id, bool isFavorite)
+    {
+        if (cloudNameService.CloudID <= 0)
+            return NotFound();
+
+        var userId = GetCurrentUserId();
+        if (string.IsNullOrWhiteSpace(userId))
+            return Challenge();
+
+        var result = await favoriteDreamService.SetFavoriteAsync(
+            cloudNameService.CloudID,
+            id,
+            userId,
+            User,
+            isFavorite);
+
+        return result.Status switch
+        {
+            FavoriteDreamServiceStatus.Success => RedirectToAction(nameof(Details), new { id }),
+            FavoriteDreamServiceStatus.NotFound => NotFound(),
+            FavoriteDreamServiceStatus.NotAllowed => Forbid(),
+            _ => BadRequest("Unable to update favorite.")
         };
     }
 

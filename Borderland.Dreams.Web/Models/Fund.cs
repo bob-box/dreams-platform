@@ -12,7 +12,7 @@ public class Fund : IAutoPopulateCreatedAtOnAdd
     public DateTime CreatedAtUtc { get; set; }
 
     public int DreamID { get; set; }
-    public string UserID { get; set; } = null!;
+    public string? UserID { get; set; }
     public int? FundingRoundID { get; set; }
     
     [Range(0, double.MaxValue, ErrorMessage = "Please enter a valid non-negative amount")]
@@ -20,7 +20,7 @@ public class Fund : IAutoPopulateCreatedAtOnAdd
     [Column(TypeName = "decimal(18, 2)")]
     public decimal Amount { get; set; }
 
-    public User User { get; set; } = null!;
+    public User? User { get; set; }
     public Dream Dream { get; set; } = null!;
     public FundingRound? FundingRound { get; set; }
 }

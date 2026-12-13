@@ -1,0 +1,51 @@
+@page
+@model FavoriteDreamsModel
+@{
+    ViewData["Title"] = "Favorite dreams";
+    ViewData["ActivePage"] = ManageNavPages.FavoriteDreams;
+}
+
+<h3>@ViewData["Title"]</h3>
+<partial name="_StatusMessage" for="StatusMessage" />
+
+@if (!Model.Favorites.Any())
+{
+    <p>You have not saved any favorite dreams yet.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped">
+            <thead>
+                <tr>
+                    <th>Dream</th>
+                    <th>Cloud</th>
+                    <th>Status</th>
+                    <th>Saved</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var dream in Model.Favorites)
+                {
+                    <tr>
+                        <td>
+                            <a asp-area="" asp-controller="Dream" asp-action="Details" asp-route-cloudSlug="@dream.CloudSlug" asp-route-id="@dream.DreamID">@dream.DreamName</a>
+                        </td>
+                        <td>
+                            <a asp-area="" asp-controller="Cloud" asp-action="Index" asp-route-cloudSlug="@dream.CloudSlug">@dream.CloudName</a>
+                        </td>
+                        <td>@dream.Status</td>
+                        <td>@Html.DisplayFor(_ => dream.FavoritedAt)</td>
+                        <td class="text-end">
+                            <form method="post" asp-page-handler="Remove" class="d-inline">
+                                <input type="hidden" name="dreamId" value="@dream.DreamID" />
+                                <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

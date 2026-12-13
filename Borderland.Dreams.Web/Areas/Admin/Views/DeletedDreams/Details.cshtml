@@ -77,7 +77,7 @@
         <ul>
             @foreach (var fundGroup in Model.Funds.GroupBy(f => f.UserID))
             {
-                <li>@fundGroup.First().User.Name: @fundGroup.Sum(f => f.Amount).ToString("C")</li>
+                <li>@(fundGroup.First().User?.Name ?? "[deleted user]"): @fundGroup.Sum(f => f.Amount).ToString("C")</li>
             }
         </ul>
         Total funded: @Model.Funds.Sum(f => f.Amount).ToString("C")

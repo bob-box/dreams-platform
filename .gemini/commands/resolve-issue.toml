@@ -1,0 +1,13 @@
+description = "Coordinate Gemini planner, implementer, and reviewer agents to resolve a selected Borderland Dreams GitHub issue through draft PR, repair, independent review, and CI."
+
+prompt = """
+Resolve issue: {{args}}
+Follow `AGENTS.md`.
+
+1. **Prepare.** Find the selected issue's existing branch and PR. Resume the matching authorized draft or create an isolated issue worktree based on current `main`. Preserve user changes. On resume, recover criteria, open findings, and replies from the PR and local plan. Supply the same absolute worktree path to all roles so ignored plans are available across handoffs.
+2. **Plan.** Run `issue-planner` with the issue and worktree. Wait for the written plan, acceptance criteria, and verification plan. Resolve material product questions before implementation.
+3. **Implement.** Run `issue-implementer` in a separate fresh context with the issue, worktree, and plan paths. Wait for the draft PR and test evidence. Retain its agent ID for all repairs.
+4. **Review.** Run `issue-reviewer` with no inherited history. Supply the issue, standalone criteria, worktree, PR base and head SHAs, verification evidence, and the thermo-nuclear review standard. Withhold private design and implementation discussion. Publish the review against its SHA and link each finding to an inline thread or stable PR comment.
+5. **Iterate.** Send all findings to the same implementer to fix or reply. Send public replies, updated evidence, and current SHAs back to the reviewer for a full re-review, including after rebuttal-only rounds. Only the reviewer can clear a finding. Route actionable CI failures to the implementer and re-review any changed head.
+6. **Finish.** Confirm the review covers the current base and head, every blocker is cleared, and `PR CI / Build and test` passed for the current PR revision. Mark ready and report the PR URL, reviewed commit, and any verification gaps.
+"""
