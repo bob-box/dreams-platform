@@ -46,7 +46,7 @@ public class MedskapaOidcAuthenticationTests
         using var homeResponse = await client.GetAsync("/");
         Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
 
-        using var loginResponse = await client.GetAsync("/Identity/Account/Login");
+        using var loginResponse = await client.GetAsync("/identity/account/login");
         Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
         var loginHtml = await loginResponse.Content.ReadAsStringAsync();
         Assert.DoesNotContain("value=\"Medskapa\"", loginHtml, StringComparison.Ordinal);
@@ -72,7 +72,7 @@ public class MedskapaOidcAuthenticationTests
         Assert.Null(await schemeProvider.GetSchemeAsync(MedskapaAuthenticationDefaults.AuthenticationScheme));
 
         using var client = harness.CreateClient();
-        using var loginResponse = await client.GetAsync("/Identity/Account/Login");
+        using var loginResponse = await client.GetAsync("/identity/account/login");
         Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
         var loginHtml = await loginResponse.Content.ReadAsStringAsync();
         Assert.DoesNotContain("value=\"Medskapa\"", loginHtml, StringComparison.Ordinal);
@@ -90,7 +90,7 @@ public class MedskapaOidcAuthenticationTests
         Assert.Equal(MedskapaAuthenticationDefaults.DefaultDisplayName, scheme.DisplayName);
 
         using var client = harness.CreateClient();
-        var loginHtml = await client.GetStringAsync("/Identity/Account/Login");
+        var loginHtml = await client.GetStringAsync("/identity/account/login");
         Assert.Contains("name=\"provider\" value=\"Medskapa\"", loginHtml, StringComparison.Ordinal);
 
         using var challengeResponse = await StartMedskapaChallengeAsync(client, loginHtml, returnUrl: "/");
@@ -140,7 +140,7 @@ public class MedskapaOidcAuthenticationTests
             var callbackRedirect = signinResponse.Headers.Location?.OriginalString;
             Assert.NotNull(callbackRedirect);
             var callbackUri = new Uri("https://localhost" + callbackRedirect);
-            Assert.Equal("/Identity/Account/ExternalLogin", callbackUri.AbsolutePath, ignoreCase: true);
+            Assert.Equal("/identity/account/externallogin", callbackUri.AbsolutePath, ignoreCase: true);
             Assert.Equal("Callback", QueryHelpers.ParseQuery(callbackUri.Query)["handler"].ToString());
 
             var tokenRequest = Assert.Single(mockIdp.TokenRequests);
@@ -209,7 +209,7 @@ public class MedskapaOidcAuthenticationTests
                 .Get(IdentityConstants.ApplicationScheme).Cookie.Name!;
             Assert.Contains(setCookies, header => header.StartsWith($"{appCookieName}=", StringComparison.Ordinal));
 
-            using var manageResponse = await linkedClient.GetAsync("/Identity/Account/Manage");
+            using var manageResponse = await linkedClient.GetAsync("/identity/account/manage");
             Assert.Equal(HttpStatusCode.OK, manageResponse.StatusCode);
             var manageHtml = await manageResponse.Content.ReadAsStringAsync();
             Assert.Contains(email, manageHtml, StringComparison.Ordinal);
@@ -225,7 +225,7 @@ public class MedskapaOidcAuthenticationTests
         // Case 1: Tampered state does not establish any Identity cookie.
         using (var client = harness.CreateClient())
         {
-            var loginHtml = await client.GetStringAsync("/Identity/Account/Login");
+            var loginHtml = await client.GetStringAsync("/identity/account/login");
             using var challengeResponse = await StartMedskapaChallengeAsync(client, loginHtml, returnUrl: "/");
             var query = QueryHelpers.ParseQuery(challengeResponse.Headers.Location!.Query);
             var code = mockIdp.IssueAuthorizationCode(
@@ -292,7 +292,7 @@ public class MedskapaOidcAuthenticationTests
     {
         var token = ExtractExternalLoginAntiforgeryToken(loginHtml);
         return await client.PostAsync(
-            $"/Identity/Account/ExternalLogin?returnUrl={Uri.EscapeDataString(returnUrl)}",
+            $"/identity/account/externallogin?returnUrl={Uri.EscapeDataString(returnUrl)}",
             new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["provider"] = MedskapaAuthenticationDefaults.AuthenticationScheme,
@@ -307,7 +307,7 @@ public class MedskapaOidcAuthenticationTests
         string email,
         string returnUrl)
     {
-        var loginHtml = await client.GetStringAsync("/Identity/Account/Login");
+        var loginHtml = await client.GetStringAsync("/identity/account/login");
         using var challengeResponse = await StartMedskapaChallengeAsync(client, loginHtml, returnUrl);
         Assert.Equal(HttpStatusCode.Redirect, challengeResponse.StatusCode);
 
