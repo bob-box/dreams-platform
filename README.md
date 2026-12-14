@@ -28,6 +28,19 @@ The send email page is available for admins within a cloud and is scoped to that
 Dream creators receive an automatic welcome email after creating a dream. 
 Each cloud can customize and enable or disable its dream welcome email in **Admin Control Panel → Edit Cloud**. Use `{DreamName}` in either field to insert the dream's name.
 
+## External login (Medskapa OIDC)
+
+To test external login locally against the Medskapa membership portal staging environment, register the exact localhost callback URI `https://localhost:7137/signin-oidc` (used by the `https` launch profile and `./run-local.sh`) on the Medskapa OIDC client and store the client settings in `dotnet user-secrets` (never commit secrets to source control):
+
+```sh
+dotnet user-secrets --project Borderland.Dreams.Web set "Authentication:Medskapa:Authority" "https://<medskapa-staging-host>"
+dotnet user-secrets --project Borderland.Dreams.Web set "Authentication:Medskapa:ClientId" "<client-id>"
+dotnet user-secrets --project Borderland.Dreams.Web set "Authentication:Medskapa:ClientSecret" "<client-secret>"
+```
+
+Equivalent environment variables (`Authentication__Medskapa__Authority`, `Authentication__Medskapa__ClientId`, and `Authentication__Medskapa__ClientSecret`) can also be used. Optionally set `Authentication:Medskapa:DisplayName` to customize the login button label (defaults to `Medskapa`).
+
+When either `Authentication:Medskapa:Authority` or `Authentication:Medskapa:ClientId` is omitted or blank, the `Medskapa` OIDC scheme is not registered and the application and local email/password login continue to run normally.
 
 ## Admins
 Admin can

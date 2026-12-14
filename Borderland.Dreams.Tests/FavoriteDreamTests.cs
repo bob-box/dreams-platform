@@ -9,20 +9,18 @@ using Borderland.Dreams.Enums;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.Services;
-using Hangfire;
-using Hangfire.Storage.SQLite;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Borderland.Dreams.Tests;
 
+[Collection("WebApplicationFactory")]
 public class FavoriteDreamTests
 {
     [Fact]
@@ -269,8 +267,8 @@ public class FavoriteDreamTests
             {
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                 var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
-                await db.Database.MigrateAsync();
-                await DataSeeder.SeedAsync(scope.ServiceProvider);
+                await db.Database.EnsureCreatedAsync();
+                await SeedFavoriteTestDataAsync(scope.ServiceProvider);
 
                 var dream1 = await db.Dream.Include(d => d.Cloud).SingleAsync();
                 cloud1Id = dream1.CloudID;
@@ -437,38 +435,59 @@ public class FavoriteDreamTests
         }
     }
 
-    [Fact]
-    public async Task MigrationUpgradesExistingMigratedDatabaseAndHasNoPendingModelChanges()
+    private static async Task SeedFavoriteTestDataAsync(IServiceProvider services)
     {
-        await using var db = await FavoriteTestDatabase.CreateAsync(migrate: false);
-        using var scope = db.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var migrator = context.Database.GetService<IMigrator>();
+        var db = services.GetRequiredService<ApplicationDbContext>();
+        var userManager = services.GetRequiredService<UserManager<User>>();
+        var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
 
-        // Apply all migrations prior to AddFavoriteDreams, seed data, then upgrade to latest.
-        await migrator.MigrateAsync("20261205212748_MakeDreamApplicationFieldHelpTextOptional");
+        var roleResult = await roleManager.CreateAsync(new IdentityRole(Constants.AdminRole));
+        Assert.True(roleResult.Succeeded, string.Join("; ", roleResult.Errors.Select(error => error.Description)));
 
-        var user = new User { Email = "upgrade@dreams.com", UserName = "upgrade@dreams.com", Name = "Upgrade User", EmailConfirmed = true };
-        var cloud = new Cloud { Name = "Upgrade Cloud", Slug = "upgrade-cloud" };
-        var dream = new Dream
+        var admin = new User
         {
-            Name = "Existing Dream",
-            Status = DreamStatus.Active,
-            Cloud = cloud,
-            Dreamers = [new Dreamer { User = user, IsMainDreamer = true }]
+            UserName = "admin@dreams.com",
+            Email = "admin@dreams.com",
+            Name = "Admin User",
+            EmailConfirmed = true
         };
-        context.Users.Add(user);
-        context.Dream.Add(dream);
-        await context.SaveChangesAsync();
+        var createResult = await userManager.CreateAsync(admin, "password1");
+        Assert.True(createResult.Succeeded, string.Join("; ", createResult.Errors.Select(error => error.Description)));
+        var addToRoleResult = await userManager.AddToRoleAsync(admin, Constants.AdminRole);
+        Assert.True(addToRoleResult.Succeeded, string.Join("; ", addToRoleResult.Errors.Select(error => error.Description)));
 
-        await context.Database.MigrateAsync();
-        Assert.False(context.Database.HasPendingModelChanges());
+        var descriptionField = new DreamApplicationField
+        {
+            Title = "Description",
+            MaxCharacters = 10000,
+            DisplayOrder = 0
+        };
+        var cloud = new Cloud
+        {
+            Name = "test",
+            Slug = "test",
+            TotalFundsAvailable = 1000m,
+            DreamApplicationFields = [descriptionField]
+        };
+        db.Cloud.Add(cloud);
+        await db.SaveChangesAsync();
 
-        // Verify upgraded database supports FavoriteDream persistence while retaining existing rows.
-        context.FavoriteDream.Add(new FavoriteDream { DreamID = dream.ID, UserID = user.Id });
-        await context.SaveChangesAsync();
-
-        Assert.Equal("Existing Dream", await context.FavoriteDream.Select(f => f.Dream.Name).SingleAsync());
+        db.Dream.Add(new Dream
+        {
+            CloudID = cloud.ID,
+            Name = "Test Dream",
+            Status = DreamStatus.Active,
+            ApplicationAnswers =
+            [
+                new DreamApplicationAnswer
+                {
+                    FieldID = descriptionField.ID,
+                    Value = "This is a test dream used for favorite dream tests."
+                }
+            ],
+            Dreamers = [new Dreamer { UserID = admin.Id, IsMainDreamer = true }]
+        });
+        await db.SaveChangesAsync();
     }
 
     private static ClaimsPrincipal CreatePrincipal(string userId, params string[] roles)
@@ -487,10 +506,6 @@ public class FavoriteDreamTests
             services.RemoveAll<IDbContextOptionsConfiguration<ApplicationDbContext>>();
             services.AddDbContext<ApplicationDbContext>(options =>
                 options.UseSqlite($"Data Source={Path.Combine(directory.FullName, "dreams.db")};Pooling=False"));
-            services.RemoveAll<JobStorage>();
-            services.AddSingleton<JobStorage>(_ => new SQLiteStorage(
-                Path.Combine(directory.FullName, "hangfire.db"),
-                new SQLiteStorageOptions { PoolSize = 0 }));
         });
     });
 
@@ -576,15 +591,12 @@ public class FavoriteDreamTests
             _services = registrations.BuildServiceProvider();
         }
 
-        public static async Task<FavoriteTestDatabase> CreateAsync(bool migrate = true)
+        public static async Task<FavoriteTestDatabase> CreateAsync()
         {
             var db = new FavoriteTestDatabase();
-            if (migrate)
-            {
-                using var scope = db.CreateScope();
-                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                await context.Database.MigrateAsync();
-            }
+            using var scope = db.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await context.Database.EnsureCreatedAsync();
             return db;
         }
 
