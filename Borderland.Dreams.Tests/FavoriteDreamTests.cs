@@ -270,12 +270,27 @@ public class FavoriteDreamTests
                 await db.Database.EnsureCreatedAsync();
                 await SeedFavoriteTestDataAsync(scope.ServiceProvider);
 
-                var dream1 = await db.Dream.Include(d => d.Cloud).SingleAsync();
-                cloud1Id = dream1.CloudID;
-                cloud1Slug = dream1.Cloud.Slug;
+                var admin = await users.FindByEmailAsync("admin@dreams.com");
+                Assert.NotNull(admin);
+
+                var cloud1 = new Cloud { Name = "First Cloud", Slug = "first-cloud" };
+                db.Cloud.Add(cloud1);
+                await db.SaveChangesAsync();
+
+                var dream1 = new Dream
+                {
+                    Name = "First Cloud Dream",
+                    Status = DreamStatus.Active,
+                    CloudID = cloud1.ID,
+                    Dreamers = [new Dreamer { UserID = admin.Id, IsMainDreamer = true }]
+                };
+                db.Dream.Add(dream1);
+                await db.SaveChangesAsync();
+
+                cloud1Id = cloud1.ID;
+                cloud1Slug = cloud1.Slug;
                 dream1Id = dream1.ID;
 
-                var admin = await db.Users.SingleAsync(u => u.Email == "admin@dreams.com");
                 var draftDream = new Dream
                 {
                     Name = "Secret Draft Dream",

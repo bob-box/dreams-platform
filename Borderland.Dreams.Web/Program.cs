@@ -14,7 +14,6 @@ using Borderland.Dreams.FilterAttributes;
 using Borderland.Dreams.Utils;
 using Borderland.Dreams.Mappers;
 using Hangfire;
-using Hangfire.InMemory;
 using Hangfire.PostgreSql;
 using Microsoft.Extensions.Options;
 using Ganss.Xss;
@@ -78,6 +77,8 @@ builder.Services.AddRateLimiter(options =>
 
 // Configure time services and options.
 builder.Services.Configure<TimeOptions>(builder.Configuration.GetSection("Time"));
+builder.Services.Configure<EmailDeliveryOptions>(
+    builder.Configuration.GetSection(EmailDeliveryOptions.SectionName));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IAppTime>(sp =>
 {

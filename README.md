@@ -22,11 +22,26 @@ When a funding round is over, all unspent funds get removed from the wallets and
 
 Outbound email is sent through Resend. Set the API key as the `Resend__ApiKey` environment variable; do not put it in source control. Configure the verified sender address/name from **Admin Control Panel → Site-wide settings → Email**.
 
+Outbound email is enabled by default. In Development, `Email:Enabled` is set to `false` in `appsettings.Development.json`, so email sends are skipped and registration displays a confirmation link instead. Remove that Development override (or set it to `true`) after configuring Resend and the sender address.
+
 The send email page is available for admins within a cloud and is scoped to that cloud's dreams. It supports immediate or scheduled messages to all dreams, selected dreams, or dreams in a chosen status. At most one message per unique email address, they are of Resend email type "Transactional email" and are sent in batches. Personalized and/or event-driven communication, for example confirmation and password/account messages are also of Resend email type "Transactional email".
 
 
 Dream creators receive an automatic welcome email after creating a dream. 
 Each cloud can customize and enable or disable its dream welcome email in **Admin Control Panel → Edit Cloud**. Use `{DreamName}` in either field to insert the dream's name.
+
+## Dream image storage
+
+Dream images are uploaded by the web app to a Bunny Storage zone and served through its linked Pull Zone.
+It automatically optimizes the images. See the [Bunny Storage HTTP API](https://bunny.net/docs/storage/http), [Automatic Optimization](https://bunny.net/docs/optimizer/automatic-optimization) and [Dynamic Images API](https://bunny.net/docs/optimizer/dynamic-images/overview).
+
+Configure environment variables:
+- `BunnyStorage__StorageApiBaseUrl` with the HTTPS Storage API endpoint for the zone's primary region (for example, `https://storage.bunnycdn.com`).
+- `BunnyStorage__StorageZoneName` with the Storage Zone name.
+- `BunnyStorage__AccessKey` with the zone password. Keep this secret out of source control.
+- `BunnyStorage__CdnBaseUrl` with the HTTPS hostname of the linked Pull Zone.
+
+Bunny Optimizer's Dynamic Images API together with Pull Zone cache vary by query string will make the main-image and thumbnail resize parameters produce separate cached renditions.
 
 ## External login (Medskapa OIDC)
 

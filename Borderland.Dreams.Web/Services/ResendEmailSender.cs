@@ -2,6 +2,7 @@ using Borderland.Dreams.Data;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Resend;
 
 namespace Borderland.Dreams.Services;
@@ -9,7 +10,9 @@ namespace Borderland.Dreams.Services;
 public class ResendEmailSender(
     IResend resend,
     IConfiguration configuration,
-    ApplicationDbContext context
+    ApplicationDbContext context,
+    IOptions<EmailDeliveryOptions> emailOptions,
+    ILogger<ResendEmailSender> logger
 ) : IEmailSenderService
 {
     /// <summary>
@@ -21,6 +24,15 @@ public class ResendEmailSender(
     /// <param name="tag">Tag to categorize the email</param>
     public async Task SendEmailAsync(string to, string subject, string htmlBody, string? tag = null)
     {
+        if (!emailOptions.Value.Enabled)
+        {
+            logger.LogInformation(@"Email delivery is disabled; skipped sending one email to {to} \r\n
+            subject: {subject} \r\n
+            body: {body}", 
+            to, subject, htmlBody);
+            return;
+        }
+
         await SendAsync(to, subject, htmlBody, tag);
     }
 
@@ -33,6 +45,12 @@ public class ResendEmailSender(
     {
         if (emails.Count == 0)
             return;
+
+        if (!emailOptions.Value.Enabled)
+        {
+            logger.LogInformation("Email delivery is disabled; skipped sending {EmailCount} emails.", emails.Count);
+            return;
+        }
 
         EnsureApiKeyConfigured();
         var settings = await GetSettingsAsync();

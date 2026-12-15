@@ -2,17 +2,15 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 #nullable disable
 
-using System;
 using System.Text;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Borderland.Dreams.Models;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
-using Borderland.Dreams.Interfaces;
+using Microsoft.Extensions.Options;
+using Borderland.Dreams.Services;
 
 namespace Borderland.Dreams.Areas.Identity.Pages.Account
 {
@@ -20,12 +18,14 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
     public class RegisterConfirmationModel : PageModel
     {
         private readonly UserManager<User> _userManager;
-        private readonly IEmailSenderService _sender;
+        private readonly EmailDeliveryOptions _emailOptions;
 
-        public RegisterConfirmationModel(UserManager<User> userManager, IEmailSenderService sender)
+        public RegisterConfirmationModel(
+            UserManager<User> userManager,
+            IOptions<EmailDeliveryOptions> emailOptions)
         {
             _userManager = userManager;
-            _sender = sender;
+            _emailOptions = emailOptions.Value;
         }
 
         /// <summary>
@@ -61,8 +61,7 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
             }
 
             Email = email;
-            // Once you add a real email sender, you should remove this code that lets you confirm the account
-            DisplayConfirmAccountLink = true;
+            DisplayConfirmAccountLink = !_emailOptions.Enabled;
             if (DisplayConfirmAccountLink)
             {
                 var userId = await _userManager.GetUserIdAsync(user);
