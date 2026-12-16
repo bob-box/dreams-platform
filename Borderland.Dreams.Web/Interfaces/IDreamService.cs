@@ -40,6 +40,8 @@ public interface IDreamService
     Task<DreamServiceResult> SetDreamStatusTo(int id, DreamStatus dreamStatus);
     Task<DreamServiceResult> GetQuick(int id);
     Task<DreamServiceResult> GetFull(int id);
+    /// <summary>Checks whether the current user can read the specified dream in the current cloud.</summary>
+    Task<DreamServiceStatus> AuthorizeRead(int id);
     Task<IReadOnlyList<MyDreamViewModel>> GetDreamsByUserId(string userId);
     Task<DreamServiceResult> Publish(int id);
     Task<DreamServiceResult> ReturnToDraft(int id);

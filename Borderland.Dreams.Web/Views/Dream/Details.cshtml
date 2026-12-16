@@ -176,7 +176,9 @@
 
 <section id="comments" class="mt-4">
     <h2>Comments</h2>
-    @await Html.PartialAsync("_Comments", Model.Comments)
+    <div id="commentsContainer" data-comments-url="@Url.Action("Comments", "Dream", new { id = Model.ID })">
+        <p class="text-muted" role="status">Loading comments...</p>
+    </div>
     @if (ViewBag.CanComment == true)
     {
         var commentForm = ViewBag.CommentForm as CommentPostViewModel ?? new CommentPostViewModel();
@@ -218,39 +220,70 @@
             }
         });
 
-        document.querySelectorAll('.reply-toggle').forEach(function (toggle) {
-            toggle.addEventListener('click', function () {
-                const formContainer = document.getElementById(this.getAttribute('aria-controls'));
+        const commentsContainer = document.getElementById('commentsContainer');
+
+        async function loadComments() {
+            const commentsUrl = commentsContainer?.dataset.commentsUrl;
+            if (!commentsContainer || !commentsUrl) {
+                return;
+            }
+
+            commentsContainer.innerHTML = '<p class="text-muted" role="status">Loading comments...</p>';
+
+            try {
+                const response = await fetch(commentsUrl, { method: 'GET' });
+                if (!response.ok) {
+                    throw new Error('Failed to load comments.');
+                }
+
+                commentsContainer.innerHTML = await response.text();
+                if (window.jQuery && $.validator?.unobtrusive) {
+                    $.validator.unobtrusive.parse(commentsContainer);
+                }
+
+                if (/^#comment-\d+$/.test(window.location.hash)) {
+                    document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+                }
+            } catch (error) {
+                console.error('Error loading comments:', error);
+                commentsContainer.innerHTML =
+                    '<div class="alert alert-warning d-flex align-items-center justify-content-between" role="alert">' +
+                    '<span>Unable to load comments. Please try again.</span>' +
+                    '<button type="button" class="btn btn-sm btn-outline-secondary" data-comments-retry>Retry</button>' +
+                    '</div>';
+            }
+        }
+
+        if (document.readyState === 'complete') {
+            loadComments();
+        } else {
+            window.addEventListener('load', loadComments);
+        }
+
+        commentsContainer?.addEventListener('click', function (event) {
+            if (event.target.closest('[data-comments-retry]')) {
+                loadComments();
+                return;
+            }
+
+            const toggle = event.target.closest('.reply-toggle, .edit-toggle');
+            if (toggle) {
+                const formContainer = document.getElementById(toggle.getAttribute('aria-controls'));
                 if (!formContainer) {
                     return;
                 }
 
                 formContainer.hidden = !formContainer.hidden;
-                this.setAttribute('aria-expanded', String(!formContainer.hidden));
+                toggle.setAttribute('aria-expanded', String(!formContainer.hidden));
                 if (!formContainer.hidden) {
                     formContainer.querySelector('textarea[name="Body"]')?.focus();
                 }
-            });
-        });
+                return;
+            }
 
-        document.querySelectorAll('.edit-toggle').forEach(function (toggle) {
-            toggle.addEventListener('click', function () {
-                const formContainer = document.getElementById(this.getAttribute('aria-controls'));
-                if (!formContainer) {
-                    return;
-                }
-
-                formContainer.hidden = !formContainer.hidden;
-                this.setAttribute('aria-expanded', String(!formContainer.hidden));
-                if (!formContainer.hidden) {
-                    formContainer.querySelector('textarea[name="Body"]')?.focus();
-                }
-            });
-        });
-
-        document.querySelectorAll('.comment-form-cancel').forEach(function (cancel) {
-            cancel.addEventListener('click', function () {
-                const formContainer = this.closest('[data-comment-form-container]');
+            const cancel = event.target.closest('.comment-form-cancel');
+            if (cancel) {
+                const formContainer = cancel.closest('[data-comment-form-container]');
                 if (!formContainer) {
                     return;
                 }
@@ -262,7 +295,7 @@
                 });
                 formContainer.hidden = true;
                 formContainer.previousElementSibling?.setAttribute('aria-expanded', 'false');
-            });
+            }
         });
     </script>
 }
