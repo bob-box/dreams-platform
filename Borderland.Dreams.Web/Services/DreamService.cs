@@ -216,18 +216,21 @@ public class DreamService(
         if (dreamToUpdate == null)
             return new DreamServiceResult(DreamServiceStatus.NotFound);
 
-        var authorizationResult = await authorizationService.AuthorizeAsync(CurrentUser, mapper.ToViewModel(dreamToUpdate), Operations.Update);
+        var dreamViewModel = mapper.ToViewModel(dreamToUpdate)!;
+        var authorizationResult = await authorizationService.AuthorizeAsync(CurrentUser, dreamViewModel, Operations.Update);
         if (!authorizationResult.Succeeded)
             return new DreamServiceResult(DreamServiceStatus.NotAllowed);
 
-        // Will this error (that there is no main dreamer) ever happen?
-        if (!viewModel.Dreamers.Any(x => x.IsMainDreamer))
-            throw new InvalidOperationException("A dream must have at least one main dreamer.");
+        var canEditDreamers = (await authorizationService.AuthorizeAsync(CurrentUser, dreamViewModel, Operations.EditDreamers)).Succeeded;
+        if (canEditDreamers)
+        {
+            await ValidateDreamersAsync(dreamToUpdate, viewModel.Dreamers);
+            SynchronizeDreamers(dreamToUpdate, viewModel.Dreamers);
+        }
 
         dreamToUpdate.Name = viewModel.Name;
         await SynchronizeApplicationAnswers(dreamToUpdate, viewModel.ApplicationAnswers);
-        dreamToUpdate.Dreamers = mapper.ToModels(viewModel.Dreamers);
-        dreamToUpdate.BudgetItems = mapper.ToModels(viewModel.BudgetItems);
+        SynchronizeBudgetItems(dreamToUpdate, viewModel.BudgetItems);
         dreamToUpdate.Tags = await context.Tag
             .Where(t => viewModel.SelectedTagIds.Contains(t.ID) && t.CloudID == cloudNameService.CloudID)
             .ToListAsync();
@@ -481,6 +484,101 @@ public class DreamService(
     {
         var authorizationResult = await authorizationService.AuthorizeAsync(user, dream, Operations.EditDreamers);
         return authorizationResult.Succeeded;
+    }
+
+    private async Task ValidateDreamersAsync(
+        Dream dream,
+        IReadOnlyCollection<DreamerViewModel>? submittedDreamers)
+    {
+        if (submittedDreamers == null)
+            throw new InvalidOperationException("Dreamers cannot be null.");
+
+        if (submittedDreamers.Any(d => string.IsNullOrWhiteSpace(d.UserID)))
+            throw new InvalidOperationException("All dreamers must have a valid user ID.");
+
+        if (submittedDreamers.Select(d => d.UserID).Distinct().Count() != submittedDreamers.Count)
+            throw new InvalidOperationException("Duplicate dreamers are not allowed.");
+
+        if (submittedDreamers.Count(d => d.IsMainDreamer) != 1)
+            throw new InvalidOperationException("A dream must have exactly one main dreamer.");
+
+        var existingUserIds = dream.Dreamers.Select(d => d.UserID).ToHashSet();
+        foreach (var userId in submittedDreamers.Select(d => d.UserID).Where(id => !existingUserIds.Contains(id)))
+        {
+            if (!await cloudService.UserHasJoinedCloud(userId))
+                throw new InvalidOperationException("Added dreamers must be members of the current cloud.");
+        }
+    }
+
+    private void SynchronizeDreamers(
+        Dream dream,
+        IReadOnlyCollection<DreamerViewModel> submittedDreamers)
+    {
+        var submittedByUserId = submittedDreamers.ToDictionary(d => d.UserID);
+
+        foreach (var existing in dream.Dreamers.Where(d => !submittedByUserId.ContainsKey(d.UserID)).ToList())
+        {
+            context.Dreamer.Remove(existing);
+            dream.Dreamers.Remove(existing);
+        }
+
+        foreach (var existing in dream.Dreamers)
+        {
+            existing.IsMainDreamer = submittedByUserId[existing.UserID].IsMainDreamer;
+        }
+
+        var existingUserIds = dream.Dreamers.Select(d => d.UserID).ToHashSet();
+        foreach (var vm in submittedDreamers.Where(d => !existingUserIds.Contains(d.UserID)))
+        {
+            dream.Dreamers.Add(new Dreamer
+            {
+                DreamID = dream.ID,
+                UserID = vm.UserID,
+                IsMainDreamer = vm.IsMainDreamer
+            });
+        }
+    }
+
+    private void SynchronizeBudgetItems(
+        Dream dream,
+        IReadOnlyCollection<BudgetItemViewModel>? submittedItems)
+    {
+        var items = submittedItems ?? [];
+        var nonZeroIds = items.Where(i => i.ID != 0).Select(i => i.ID).ToList();
+        if (nonZeroIds.Count != nonZeroIds.Distinct().Count())
+            throw new InvalidOperationException("Duplicate budget item IDs are not allowed.");
+
+        var existingById = dream.BudgetItems.ToDictionary(b => b.ID);
+        if (nonZeroIds.Any(id => !existingById.ContainsKey(id)))
+            throw new InvalidOperationException("One or more budget items do not belong to this dream.");
+
+        var submittedIdSet = nonZeroIds.ToHashSet();
+        foreach (var existing in dream.BudgetItems.Where(b => !submittedIdSet.Contains(b.ID)).ToList())
+        {
+            context.BudgetItem.Remove(existing);
+            dream.BudgetItems.Remove(existing);
+        }
+
+        foreach (var vm in items.Where(i => i.ID != 0))
+        {
+            var existing = existingById[vm.ID];
+            existing.Name = vm.Name;
+            existing.Type = vm.Type;
+            existing.MinAmount = vm.MinAmount ?? 0;
+            existing.MaxAmount = vm.MaxAmount;
+        }
+
+        foreach (var vm in items.Where(i => i.ID == 0))
+        {
+            dream.BudgetItems.Add(new BudgetItem
+            {
+                DreamID = dream.ID,
+                Name = vm.Name,
+                Type = vm.Type,
+                MinAmount = vm.MinAmount ?? 0,
+                MaxAmount = vm.MaxAmount
+            });
+        }
     }
 
     private async Task SynchronizeApplicationAnswers(
