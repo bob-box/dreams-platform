@@ -252,7 +252,7 @@ public class CommentRequestTests
             db.Dream.Add(draftDream);
             db.Comment.AddRange(
                 new Comment { DreamID = dream.ID, AuthorID = member.Id, Body = "Active dream lazy comment" },
-                new Comment { DreamID = draftDream.ID, AuthorID = member.Id, Body = "Draft dream secret comment" });
+                new Comment { Dream = draftDream, AuthorID = member.Id, Body = "Draft dream secret comment" });
             await db.SaveChangesAsync();
 
             var activeDetailsPath = $"/{dream.Cloud.Slug}/dream/details/{dream.ID}";
