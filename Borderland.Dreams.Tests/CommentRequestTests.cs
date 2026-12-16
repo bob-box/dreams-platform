@@ -46,19 +46,23 @@ public class CommentRequestTests
             db.ChangeTracker.Clear();
 
             var dreamPath = $"/{dream.Cloud.Slug}/dream/details/{dream.ID}";
+            var commentsPath = $"/{dream.Cloud.Slug}/dream/comments/{dream.ID}";
             var deletePath = $"/{dream.Cloud.Slug}/comment/delete";
 
             using var regularClient = await LogInAsync(app, member.Email!);
             var regularPage = await regularClient.GetStringAsync(dreamPath);
-            Assert.Equal([reply.ID], DeleteControlIds(regularPage, deletePath));
-            using var forbidden = await DeleteAsync(regularClient, deletePath, regularPage, dream.ID, comment.ID);
+            Assert.Contains($"data-comments-url=\"{commentsPath}\"", regularPage);
+            Assert.DoesNotContain("Admin comment", regularPage);
+            var regularComments = await regularClient.GetStringAsync(commentsPath);
+            Assert.Equal([reply.ID], DeleteControlIds(regularComments, deletePath));
+            using var forbidden = await DeleteAsync(regularClient, deletePath, regularComments, dream.ID, comment.ID);
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
             Assert.Equal("Admin comment", await db.Comment.Where(c => c.ID == comment.ID).Select(c => c.Body).SingleAsync());
 
             using var adminClient = await LogInAsync(app, admin.Email!);
-            var adminPage = await adminClient.GetStringAsync(dreamPath);
-            Assert.Equal([comment.ID, reply.ID], DeleteControlIds(adminPage, deletePath));
-            using var deleted = await DeleteAsync(adminClient, deletePath, adminPage, dream.ID, reply.ID);
+            var adminComments = await adminClient.GetStringAsync(commentsPath);
+            Assert.Equal([comment.ID, reply.ID], DeleteControlIds(adminComments, deletePath));
+            using var deleted = await DeleteAsync(adminClient, deletePath, adminComments, dream.ID, reply.ID);
             Assert.Equal(HttpStatusCode.Redirect, deleted.StatusCode);
             var storedReply = await db.Comment.SingleAsync(c => c.ID == reply.ID);
             Assert.Empty(storedReply.Body);
@@ -107,8 +111,10 @@ public class CommentRequestTests
             Assert.True((await users.AddClaimAsync(otherMember, new Claim(Constants.JOINED_CLOUD_CLAIM, dream.CloudID.ToString()))).Succeeded);
 
             var dreamPath = $"/{dream.Cloud.Slug}/dream/details/{dream.ID}";
+            var commentsPath = $"/{dream.Cloud.Slug}/dream/comments/{dream.ID}";
             var commentPath = $"/{dream.Cloud.Slug}/comment";
             var otherDreamPath = $"/{otherCloud.Slug}/dream/details/{otherDream.ID}";
+            var otherCommentsPath = $"/{otherCloud.Slug}/dream/comments/{otherDream.ID}";
             using var client = await LogInAsync(app, member.Email!);
             using var secondLogin = await LogInAsync(app, member.Email!);
             using var otherMemberClient = await LogInAsync(app, otherMember.Email!);
@@ -122,25 +128,27 @@ public class CommentRequestTests
             var post = await db.Comment.SingleAsync(comment => comment.Body == "First accepted comment");
             Assert.Equal($"{dreamPath}#comment-{post.ID}", posted.Headers.Location?.OriginalString);
 
-            page = await client.GetStringAsync(dreamPath);
-            var replyForm = Form(page, $"reply-form-{post.ID}");
+            var commentsPage = await client.GetStringAsync(commentsPath);
+            var replyForm = Form(commentsPage, $"reply-form-{post.ID}");
             using var replied = await SubmitAsync(client, replyForm, "Second accepted reply");
             Assert.Equal(HttpStatusCode.Redirect, replied.StatusCode);
             var reply = await db.Comment.SingleAsync(comment => comment.Body == "Second accepted reply");
             Assert.Equal(post.ID, reply.ParentCommentID);
 
-            page = await client.GetStringAsync(dreamPath);
-            replyForm = Form(page, $"reply-form-{reply.ID}");
+            commentsPage = await client.GetStringAsync(commentsPath);
+            replyForm = Form(commentsPage, $"reply-form-{reply.ID}");
             const string replyDraft = "Reply <draft & text>\nSecond line";
             using var rejectedReply = await SubmitAsync(client, replyForm, replyDraft);
             Assert.Equal(HttpStatusCode.Redirect, rejectedReply.StatusCode);
             Assert.Equal($"{dreamPath}#comment-{reply.ID}", rejectedReply.Headers.Location?.OriginalString);
             AssertNoDraft(await client.GetStringAsync(otherDreamPath));
-            var returnedPage = await client.GetStringAsync(rejectedReply.Headers.Location);
-            AssertDraft(Form(returnedPage, $"reply-form-{reply.ID}"), replyDraft);
-            Assert.Contains($"id=\"reply-form-container-{reply.ID}\" data-comment-form-container>", returnedPage);
-            Assert.DoesNotContain(RateLimitMessage, Form(returnedPage, $"reply-form-{post.ID}"));
-            AssertNoDraft(await client.GetStringAsync(dreamPath));
+            AssertNoDraft(await client.GetStringAsync(otherCommentsPath));
+            AssertNoDraft(await client.GetStringAsync(rejectedReply.Headers.Location));
+            var returnedComments = await client.GetStringAsync(commentsPath);
+            AssertDraft(Form(returnedComments, $"reply-form-{reply.ID}"), replyDraft);
+            Assert.Contains($"id=\"reply-form-container-{reply.ID}\" data-comment-form-container>", returnedComments);
+            Assert.DoesNotContain(RateLimitMessage, Form(returnedComments, $"reply-form-{post.ID}"));
+            AssertNoDraft(await client.GetStringAsync(commentsPath));
 
             const string commentDraft = "Other Cloud <draft & text>\nSecond line";
             using var rejectedComment = await SubmitAsync(secondLogin, Form(secondLoginPage, "commentForm"), commentDraft);
@@ -205,6 +213,83 @@ public class CommentRequestTests
             Assert.Equal(HttpStatusCode.Redirect, forbidden.StatusCode);
             Assert.Equal("/Identity/Account/AccessDenied", forbidden.Headers.Location?.AbsolutePath, ignoreCase: true);
             Assert.Equal(3, await db.Comment.CountAsync());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DetailsLazyLoadsCommentsAndCommentsEndpointEnforcesVisibilityAndCloudScope()
+    {
+        var directory = Directory.CreateTempSubdirectory("dreams-comment-requests-");
+        try
+        {
+            await using var factory = new WebApplicationFactory<CommentController>();
+            await using var app = WithIsolatedStorage(factory, directory);
+            await using var scope = app.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            await db.Database.EnsureCreatedAsync();
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
+
+            var admin = await db.Users.SingleAsync(user => user.Email == "admin@dreams.com");
+            var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
+            var otherUser = await CreateCommentTestUserAsync(users, Constants.MemberRole, "other-member@dreams.com", "Other Member");
+            var dream = await db.Dream.Include(d => d.Cloud).SingleAsync();
+            Assert.True((await users.AddClaimAsync(otherUser, new Claim(Constants.JOINED_CLOUD_CLAIM, dream.CloudID.ToString()))).Succeeded);
+
+            var otherCloud = new Cloud { Name = "Other Cloud", Slug = "other-cloud" };
+            var draftDream = new Dream
+            {
+                CloudID = dream.CloudID,
+                Name = "Draft Dream",
+                Status = DreamStatus.Draft,
+                Dreamers = [new Dreamer { UserID = member.Id, IsMainDreamer = true }]
+            };
+            db.Cloud.Add(otherCloud);
+            db.Dream.Add(draftDream);
+            db.Comment.AddRange(
+                new Comment { DreamID = dream.ID, AuthorID = member.Id, Body = "Active dream lazy comment" },
+                new Comment { Dream = draftDream, AuthorID = member.Id, Body = "Draft dream secret comment" });
+            await db.SaveChangesAsync();
+
+            var activeDetailsPath = $"/{dream.Cloud.Slug}/dream/details/{dream.ID}";
+            var activeCommentsPath = $"/{dream.Cloud.Slug}/dream/comments/{dream.ID}";
+            var draftCommentsPath = $"/{dream.Cloud.Slug}/dream/comments/{draftDream.ID}";
+
+            using var anonymous = CreateClient(app);
+            var detailsHtml = await anonymous.GetStringAsync(activeDetailsPath);
+            Assert.Contains("id=\"commentsContainer\"", detailsHtml);
+            Assert.Contains($"data-comments-url=\"{activeCommentsPath}\"", detailsHtml);
+            Assert.DoesNotContain("Active dream lazy comment", detailsHtml);
+
+            var activeCommentsHtml = await anonymous.GetStringAsync(activeCommentsPath);
+            Assert.Contains("Active dream lazy comment", activeCommentsHtml);
+
+            using var anonDraftResp = await anonymous.GetAsync(draftCommentsPath);
+            Assert.Equal(HttpStatusCode.Redirect, anonDraftResp.StatusCode);
+            Assert.Equal("/Identity/Account/AccessDenied", anonDraftResp.Headers.Location?.AbsolutePath, ignoreCase: true);
+
+            using var otherClient = await LogInAsync(app, otherUser.Email!);
+            using var otherDraftResp = await otherClient.GetAsync(draftCommentsPath);
+            Assert.Equal(HttpStatusCode.Redirect, otherDraftResp.StatusCode);
+            Assert.Equal("/Identity/Account/AccessDenied", otherDraftResp.Headers.Location?.AbsolutePath, ignoreCase: true);
+
+            using var dreamerClient = await LogInAsync(app, member.Email!);
+            var dreamerDraftHtml = await dreamerClient.GetStringAsync(draftCommentsPath);
+            Assert.Contains("Draft dream secret comment", dreamerDraftHtml);
+
+            using var adminClient = await LogInAsync(app, admin.Email!);
+            var adminDraftHtml = await adminClient.GetStringAsync(draftCommentsPath);
+            Assert.Contains("Draft dream secret comment", adminDraftHtml);
+
+            using var wrongCloudResp = await anonymous.GetAsync($"/{otherCloud.Slug}/dream/comments/{dream.ID}");
+            Assert.Equal(HttpStatusCode.NotFound, wrongCloudResp.StatusCode);
+
+            using var missingDreamResp = await anonymous.GetAsync($"/{dream.Cloud.Slug}/dream/comments/999999");
+            Assert.Equal(HttpStatusCode.NotFound, missingDreamResp.StatusCode);
         }
         finally
         {

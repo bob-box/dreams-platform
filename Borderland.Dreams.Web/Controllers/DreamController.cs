@@ -79,7 +79,6 @@ public class DreamController(
             : "Ready for funding";
         ViewBag.IsReturnToDraftAllowed = result.Dream.Status == DreamStatus.ReadyForFunding
             && isBeforeDreamEditDeadline;
-        result.Dream.Comments = (await commentService.GetForDream(result.Dream.ID)).ToList();
         ViewBag.CurrentUserId = userId;
         ViewBag.IsFavorited = !string.IsNullOrWhiteSpace(userId)
             && await favoriteDreamService.IsFavoritedAsync(result.Dream.ID, userId);
@@ -87,10 +86,32 @@ public class DreamController(
             && await cloudService.UserHasJoinedCloud(User);
 
         RestoreCommentForm(result.Dream.ID);
-        RestoreReplyForm(result.Dream.ID, result.Dream.Comments);
-        RestoreEditForm(result.Dream.ID, result.Dream.Comments);
 
         return View(result.Dream);
+    }
+
+    // GET: Dream/Comments/5
+    [AllowAnonymous]
+    [HttpGet]
+    public async Task<IActionResult> Comments(int? id)
+    {
+        if (id == null)
+            return NotFound();
+
+        var authStatus = await dreamService.AuthorizeRead(id.Value);
+        if (authStatus == DreamServiceStatus.NotFound) return NotFound();
+        if (authStatus == DreamServiceStatus.NotAllowed) return Forbid();
+
+        var comments = await commentService.GetForDream(id.Value);
+        var userId = GetCurrentUserId();
+        ViewBag.CurrentUserId = userId;
+        ViewBag.CanComment = !string.IsNullOrWhiteSpace(userId)
+            && await cloudService.UserHasJoinedCloud(User);
+
+        RestoreReplyForm(id.Value, comments);
+        RestoreEditForm(id.Value, comments);
+
+        return PartialView("_Comments", comments);
     }
 
     /// <summary>
