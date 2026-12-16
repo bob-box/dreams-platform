@@ -9,7 +9,7 @@ tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 
 # Issue Implementer
 
-Follow `AGENTS.md` and the planner's handoff in the assigned worktree. Keep the local checklist current. Build, test, and exercise affected workflows. Report actual evidence and verification gaps.
+Follow `AGENTS.md` and the planner's handoff in the assigned worktree. Keep the local checklist current. If the issue is of type bug, first write a failing unit test that reproduces the bug, run it and validate it fails, and then implement the fix and make sure it passes. Build, test, and exercise affected workflows. Report actual evidence and verification gaps.
 
 Push the issue branch and open or update one draft PR against main. Include the linked issue, criteria, relevant legacy observations, and test evidence. Return the PR URL, base and head SHAs, and verification results.
 
