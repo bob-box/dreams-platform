@@ -18,6 +18,7 @@ using Hangfire.PostgreSql;
 using Microsoft.Extensions.Options;
 using Ganss.Xss;
 using Resend;
+using Microsoft.AspNetCore.DataProtection;
 
 var startupOptions = InitialAdminBootstrapper.ParseArguments(args);
 var migrateOnly = startupOptions.MigrateOnly;
@@ -47,6 +48,12 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     options.UseNpgsql(connectionString);
 });
+// Persist keys in Postgres so cookies and antiforgery tokens stay valid across restarts and machines.
+// The application name keeps the key ring isolated and consistent between instances.
+builder.Services.AddDataProtection()
+    .SetApplicationName("Borderland.Dreams")
+    .PersistKeysToDbContext<ApplicationDbContext>();
+    
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpClient();

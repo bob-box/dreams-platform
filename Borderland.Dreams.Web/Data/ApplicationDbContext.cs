@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Borderland.Dreams.Models;
@@ -8,7 +9,7 @@ using System.Text.Json;
 
 namespace Borderland.Dreams.Data;
 
-public class ApplicationDbContext : IdentityDbContext<User>
+public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyContext
 {
     private readonly IAppTime _appTime;
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -23,6 +24,9 @@ public class ApplicationDbContext : IdentityDbContext<User>
         _httpContextAccessor = httpContextAccessor;
         ValidateCreatedAtInterfaces();
     }
+
+    // Holds the data protection keys so they survive deploys and are shared between Fly machines.
+    public DbSet<DataProtectionKey> DataProtectionKeys { get; set; } = null!;
 
     public DbSet<Cloud> Cloud { get; set; } = default!;
     public DbSet<Dream> Dream { get; set; } = default!;
