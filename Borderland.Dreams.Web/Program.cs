@@ -77,8 +77,6 @@ builder.Services.AddRateLimiter(options =>
 
 // Configure time services and options.
 builder.Services.Configure<TimeOptions>(builder.Configuration.GetSection("Time"));
-builder.Services.Configure<EmailDeliveryOptions>(
-    builder.Configuration.GetSection(EmailDeliveryOptions.SectionName));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IAppTime>(sp =>
 {

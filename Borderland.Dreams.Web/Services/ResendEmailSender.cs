@@ -2,7 +2,6 @@ using Borderland.Dreams.Data;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Models;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Resend;
 
 namespace Borderland.Dreams.Services;
@@ -11,7 +10,6 @@ public class ResendEmailSender(
     IResend resend,
     IConfiguration configuration,
     ApplicationDbContext context,
-    IOptions<EmailDeliveryOptions> emailOptions,
     ILogger<ResendEmailSender> logger
 ) : IEmailSenderService
 {
@@ -24,12 +22,9 @@ public class ResendEmailSender(
     /// <param name="tag">Tag to categorize the email</param>
     public async Task SendEmailAsync(string to, string subject, string htmlBody, string? tag = null)
     {
-        if (!emailOptions.Value.Enabled)
+        if (!CanSendEmail())
         {
-            logger.LogInformation(@"Email delivery is disabled; skipped sending one email to {to} \r\n
-            subject: {subject} \r\n
-            body: {body}", 
-            to, subject, htmlBody);
+            logger.LogWarning("Email delivery skipped because Resend:ApiKey is not configured.");
             return;
         }
 
@@ -46,13 +41,14 @@ public class ResendEmailSender(
         if (emails.Count == 0)
             return;
 
-        if (!emailOptions.Value.Enabled)
+        if (!CanSendEmail())
         {
-            logger.LogInformation("Email delivery is disabled; skipped sending {EmailCount} emails.", emails.Count);
+            logger.LogInformation(
+                "Email delivery skipped for {EmailCount} messages because Resend:ApiKey is not configured.",
+                emails.Count);
             return;
         }
 
-        EnsureApiKeyConfigured();
         var settings = await GetSettingsAsync();
 
         // Resend's Email Batch API accepts at most 100 messages per request.
@@ -69,7 +65,6 @@ public class ResendEmailSender(
 
     private async Task SendAsync(string to, string subject, string? htmlBody, string? tag)
     {
-        EnsureApiKeyConfigured();
         var settings = await GetSettingsAsync();
         var email = new OutboundEmail(to, subject, htmlBody);
         _ = (await resend.EmailSendAsync(CreateMessage(settings, email, tag))).Content;
@@ -84,11 +79,7 @@ public class ResendEmailSender(
         return settings;
     }
 
-    private void EnsureApiKeyConfigured()
-    {
-        if (string.IsNullOrWhiteSpace(configuration["Resend:ApiKey"]))
-            throw new InvalidOperationException("The Resend API key is not configured. Set Resend__ApiKey.");
-    }
+    public bool CanSendEmail() => !string.IsNullOrWhiteSpace(configuration["Resend:ApiKey"]);
 
     private static EmailMessage CreateMessage(EmailSettings settings, OutboundEmail email, string? tag)
     {

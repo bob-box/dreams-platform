@@ -9,8 +9,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Configuration;
 using Borderland.Dreams.Services;
+using Borderland.Dreams.Interfaces;
 
 namespace Borderland.Dreams.Areas.Identity.Pages.Account
 {
@@ -18,14 +19,16 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
     public class RegisterConfirmationModel : PageModel
     {
         private readonly UserManager<User> _userManager;
-        private readonly EmailDeliveryOptions _emailOptions;
+        private readonly IConfiguration _configuration;
+        private readonly IEmailSenderService _emailSender;
 
         public RegisterConfirmationModel(
             UserManager<User> userManager,
-            IOptions<EmailDeliveryOptions> emailOptions)
+            IConfiguration configuration,
+            IEmailSenderService emailSender)
         {
             _userManager = userManager;
-            _emailOptions = emailOptions.Value;
+            _configuration = configuration;
         }
 
         /// <summary>
@@ -61,7 +64,7 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
             }
 
             Email = email;
-            DisplayConfirmAccountLink = !_emailOptions.Enabled;
+            DisplayConfirmAccountLink = !_emailSender.CanSendEmail();
             if (DisplayConfirmAccountLink)
             {
                 var userId = await _userManager.GetUserIdAsync(user);
