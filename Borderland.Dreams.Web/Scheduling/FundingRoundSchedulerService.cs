@@ -15,6 +15,8 @@ public class FundingRoundSchedulerService(
     IBackgroundJobClient backgroundJobs
     )
 {
+    private const string CloudLockResource = "funding-round-cloud-{0}";
+
     /// <summary>
     /// Replaces the funding round's existing Hangfire jobs with jobs scheduled for its current dates.
     /// </summary>
@@ -26,12 +28,12 @@ public class FundingRoundSchedulerService(
 
         // Schedule allocation job at start date
         var startJobId = backgroundJobs.Schedule(
-            () => ProcessFundingRoundStart(fundingRound.ID),
+            () => ProcessFundingRoundStart(fundingRound.CloudID, fundingRound.ID),
             fundingRound.StartDateUtc);
 
         // Schedule end job at end date
         var endJobId = backgroundJobs.Schedule(
-            () => ProcessFundingRoundEnd(fundingRound.ID),
+            () => ProcessFundingRoundEnd(fundingRound.CloudID, fundingRound.ID),
             fundingRound.EndDateUtc);
 
         // Update the funding round with job IDs
@@ -69,19 +71,30 @@ public class FundingRoundSchedulerService(
     /// <summary>
     /// Starts an eligible round by settling earlier ended rounds, then allocating its per-user funds and
     /// activating ready dreams if the cloud has enough funds. Settlement and allocation share a transaction
-    /// so old balances and spending are reconciled before the new allocation; insufficient funds leave
-    /// the round unstarted and are logged.
+    /// so old balances and spending are reconciled before the new allocation; insufficient funds roll back
+    /// the transaction, leave the round unstarted, and are logged.
     /// </summary>
-    [DisableConcurrentExecution(300)] // Prevent overlapping executions for the same funding round
+    [DisableConcurrentExecution(CloudLockResource, 300)] // Serialize round jobs per cloud
     [AutomaticRetry(Attempts = 3)]
-    public async Task ProcessFundingRoundStart(int fundingRoundId)
+    public Task ProcessFundingRoundStart(int cloudId, int fundingRoundId) =>
+        ProcessFundingRoundStartAsync(cloudId, fundingRoundId);
+
+    /// <summary>
+    /// Legacy 1-argument entry point kept for already-scheduled Hangfire jobs.
+    /// </summary>
+    [DisableConcurrentExecution(300)]
+    [AutomaticRetry(Attempts = 3)]
+    public Task ProcessFundingRoundStart(int fundingRoundId) =>
+        ProcessFundingRoundStartAsync(cloudId: null, fundingRoundId);
+
+    private async Task ProcessFundingRoundStartAsync(int? cloudId, int fundingRoundId)
     {
         logger.LogInformation("Funding round (ID {FundingRoundId}): Started processing start sequence", fundingRoundId);
 
         using var scope = serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await using var transaction = await context.Database.BeginTransactionAsync();
-        var fundingRound = await GetFundingRoundForAllocationAsync(context, fundingRoundId);
+        var fundingRound = await GetFundingRoundForAllocationAsync(context, cloudId, fundingRoundId);
 
         if (fundingRound == null)
         {
@@ -89,7 +102,6 @@ public class FundingRoundSchedulerService(
             return;
         }
 
-        await LockCloudForFundingAsync(context, fundingRound);
         var utcNow = appTime.UtcNow;
         if (fundingRound.StartedAtUtc != null || fundingRound.ProcessedDateUtc != null ||
             utcNow < fundingRound.StartDateUtc || utcNow >= fundingRound.EndDateUtc)
@@ -113,20 +125,18 @@ public class FundingRoundSchedulerService(
             logger.LogWarning(
                 "Funding round {FundingRoundId} in Cloud {CloudId} needs {Required} to allocate but only {Remaining} remains",
                 fundingRound.ID, cloud.ID, totalAllocation, cloud.TotalFundsAvailable - cloud.TotalFundsSpent);
+            return;
         }
-        else
-        {
-            SetWalletBalances(wallets, fundingRound.AllocationPerUser);
-            fundingRound.TotalFundsAllocated = totalAllocation;
-            fundingRound.StartedAtUtc = utcNow;
-            await ActivateReadyDreamsAsync(context, cloud.ID);
-        }
+
+        SetWalletBalances(wallets, fundingRound.AllocationPerUser);
+        fundingRound.TotalFundsAllocated = totalAllocation;
+        fundingRound.StartedAtUtc = utcNow;
+        await ActivateReadyDreamsAsync(context, cloud.ID);
 
         await context.SaveChangesAsync();
         await transaction.CommitAsync();
-        if (fundingRound.StartedAtUtc != null)
-            logger.LogInformation("Funding round {FundingRoundId} started with {TotalAllocation} allocated",
-                fundingRound.ID, fundingRound.TotalFundsAllocated);
+        logger.LogInformation("Funding round {FundingRoundId} started with {TotalAllocation} allocated",
+            fundingRound.ID, fundingRound.TotalFundsAllocated);
     }
 
     /// <summary>
@@ -135,15 +145,24 @@ public class FundingRoundSchedulerService(
     /// keeps these updates consistent, even when no later round starts.
     /// </summary>
     [AutomaticRetry(Attempts = 3)]
+    [DisableConcurrentExecution(CloudLockResource, 300)] // Serialize round jobs per cloud
+    public Task ProcessFundingRoundEnd(int cloudId, int fundingRoundId) =>
+        ProcessFundingRoundEndAsync(cloudId, fundingRoundId);
+
+    /// <summary>
+    /// Legacy 1-argument entry point kept for already-scheduled Hangfire jobs.
+    /// </summary>
+    [AutomaticRetry(Attempts = 3)]
     [DisableConcurrentExecution(300)]
-    public async Task ProcessFundingRoundEnd(int fundingRoundId)
+    public Task ProcessFundingRoundEnd(int fundingRoundId) =>
+        ProcessFundingRoundEndAsync(cloudId: null, fundingRoundId);
+
+    private async Task ProcessFundingRoundEndAsync(int? cloudId, int fundingRoundId)
     {
         using var scope = serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await using var transaction = await context.Database.BeginTransactionAsync();
-        var fundingRound = await GetFundingRoundForAllocationAsync(context, fundingRoundId);
-        if (fundingRound != null)
-            await LockCloudForFundingAsync(context, fundingRound);
+        var fundingRound = await GetFundingRoundForAllocationAsync(context, cloudId, fundingRoundId);
         var utcNow = appTime.UtcNow;
         if (fundingRound == null || fundingRound.ProcessedDateUtc != null || utcNow < fundingRound.EndDateUtc)
             return;
@@ -183,22 +202,23 @@ public class FundingRoundSchedulerService(
     }
 
     private static async Task<FundingRound?> GetFundingRoundForAllocationAsync(
-        ApplicationDbContext context, int fundingRoundId)
+        ApplicationDbContext context, int? cloudId, int fundingRoundId)
     {
+        var resolvedCloudId = cloudId ?? await context.FundingRound
+            .Where(round => round.ID == fundingRoundId)
+            .Select(round => (int?)round.CloudID)
+            .SingleOrDefaultAsync();
+
+        if (resolvedCloudId == null)
+            return null;
+
+        // Lock Cloud before FundingRound to match DreamFundingService and prevent AB-BA deadlocks.
+        await DatabaseRowLocks.LockCloudAsync(context, resolvedCloudId.Value);
         await DatabaseRowLocks.LockFundingRoundAsync(context, fundingRoundId);
 
         return await context.FundingRound
             .Include(round => round.Cloud)
-            .SingleOrDefaultAsync(round => round.ID == fundingRoundId);
-    }
-
-    private static async Task LockCloudForFundingAsync(ApplicationDbContext context, FundingRound fundingRound)
-    {
-        if (context.Database.IsNpgsql())
-        {
-            await DatabaseRowLocks.LockCloudAsync(context, fundingRound.CloudID);
-            await context.Entry(fundingRound.Cloud).ReloadAsync();
-        }
+            .SingleOrDefaultAsync(round => round.ID == fundingRoundId && round.CloudID == resolvedCloudId.Value);
     }
 
     private static Task<List<Wallet>> GetCloudWalletsAsync(ApplicationDbContext context, int cloudId)

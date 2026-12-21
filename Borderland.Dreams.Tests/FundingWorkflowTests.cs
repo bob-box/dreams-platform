@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Data.Common;
+using System.Reflection;
 using System.Security.Claims;
 using Borderland.Dreams.Authorization;
 using Borderland.Dreams.Data;
@@ -8,6 +9,9 @@ using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.Scheduling;
 using Borderland.Dreams.ViewModels;
+using Hangfire;
+using Hangfire.Common;
+using Hangfire.States;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -271,6 +275,188 @@ public class FundingWorkflowTests
         Assert.Equal(2, (await services.GetRequiredService<IFundingRoundService>().GetActiveRound(1))?.ID);
     }
 
+    [Fact]
+    public async Task ProcessFundingRoundStart_InsufficientFunds_DoesNotCommitPrecedingRoundSettlement()
+    {
+        await using var database = new FundingTestDatabase();
+        await Seed(database, nextAllocation: 80m, cloudTotalFundsAvailable: 100m);
+        await StartRound(database);
+
+        await using (var setupScope = database.CreateScope())
+        {
+            var funding = setupScope.ServiceProvider.GetRequiredService<IDreamFundingService>();
+            var setupContext = setupScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.Equal(FundDreamServiceStatus.Success, (await funding.FundDream(1, 35m, "main")).Status);
+
+            setupContext.Dream.Add(new Dream
+            {
+                ID = 4,
+                Name = "Waiting dream",
+                CloudID = 1,
+                Status = DreamStatus.ReadyForFunding
+            });
+            await setupContext.SaveChangesAsync();
+        }
+
+        // Remaining cloud funds after Round 1 (35m spent) = 100m - 35m = 65m < 80m required by Round 2.
+        database.Clock.UtcNow = database.Clock.UtcNow.AddHours(2);
+
+        await using (var scope = database.CreateScope())
+        {
+            var scheduler = scope.ServiceProvider.GetRequiredService<FundingRoundSchedulerService>();
+            await scheduler.ProcessFundingRoundStart(1, 2);
+            await scheduler.ProcessFundingRoundStart(2);
+        }
+
+        await using var inspection = database.CreateScope();
+        var context = inspection.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var rounds = await context.FundingRound.AsNoTracking().OrderBy(r => r.ID).ToListAsync();
+
+        Assert.Null(rounds[1].StartedAtUtc);
+        Assert.Equal(0m, rounds[1].TotalFundsAllocated);
+        Assert.Null(rounds[0].ProcessedDateUtc);
+        Assert.Equal(0m, await context.Cloud.Where(c => c.ID == 1).Select(c => c.TotalFundsSpent).SingleAsync());
+        Assert.Equal(65m, await Balance(context, 1));
+        Assert.Equal(17m, await Balance(context, 2));
+        Assert.Equal(DreamStatus.ReadyForFunding, await Status(context, 4));
+    }
+
+    [Fact]
+    public async Task ScheduleFundingRoundJobs_UsesPerCloudConcurrencyLock()
+    {
+        var jobClient = new RecordingBackgroundJobClient();
+        await using var database = new FundingTestDatabase(jobClient);
+        await using var scope = database.CreateScope();
+        var scheduler = scope.ServiceProvider.GetRequiredService<FundingRoundSchedulerService>();
+
+        var round = new FundingRound
+        {
+            ID = 42,
+            CloudID = 7,
+            StartDateUtc = database.Clock.UtcNow.AddHours(1),
+            EndDateUtc = database.Clock.UtcNow.AddHours(2)
+        };
+
+        scheduler.ScheduleFundingRoundJobs(round);
+
+        Assert.Equal(2, jobClient.CreatedJobs.Count);
+        var startJob = jobClient.CreatedJobs[0].Job;
+        var endJob = jobClient.CreatedJobs[1].Job;
+
+        Assert.Equal(nameof(FundingRoundSchedulerService.ProcessFundingRoundStart), startJob.Method.Name);
+        Assert.Equal(nameof(FundingRoundSchedulerService.ProcessFundingRoundEnd), endJob.Method.Name);
+        Assert.Equal([7, 42], startJob.Args.Cast<int>().ToArray());
+        Assert.Equal([7, 42], endJob.Args.Cast<int>().ToArray());
+
+        var startAttrData = startJob.Method.GetCustomAttributesData()
+            .SingleOrDefault(data => data.AttributeType == typeof(DisableConcurrentExecutionAttribute));
+        var endAttrData = endJob.Method.GetCustomAttributesData()
+            .SingleOrDefault(data => data.AttributeType == typeof(DisableConcurrentExecutionAttribute));
+        Assert.NotNull(startAttrData);
+        Assert.NotNull(endAttrData);
+        Assert.Equal(2, startAttrData.ConstructorArguments.Count);
+        Assert.Equal(2, endAttrData.ConstructorArguments.Count);
+
+        var startResource = startAttrData.ConstructorArguments[0].Value as string;
+        var endResource = endAttrData.ConstructorArguments[0].Value as string;
+        Assert.False(string.IsNullOrWhiteSpace(startResource));
+        Assert.Equal(startResource, endResource);
+        Assert.Contains("{0}", startResource);
+        Assert.DoesNotContain("{1}", startResource);
+    }
+
+    [Fact]
+    public async Task FundDream_RejectsWhenRoundEndsDuringMembershipCheck()
+    {
+        await using var database = new FundingTestDatabase();
+        await Seed(database);
+        await StartRound(database);
+
+        database.Membership.Check = () =>
+        {
+            database.Clock.UtcNow = database.Clock.UtcNow.AddHours(2);
+            return Task.FromResult(true);
+        };
+
+        await using (var scope = database.CreateScope())
+        {
+            var funding = scope.ServiceProvider.GetRequiredService<IDreamFundingService>();
+            var result = await funding.FundDream(1, 10m, "main");
+            Assert.Equal(FundDreamServiceStatus.NoActiveFundingRound, result.Status);
+        }
+
+        await using var inspection = database.CreateScope();
+        var context = inspection.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(100m, await Balance(context, 1));
+        Assert.Empty(await context.Fund.ToListAsync());
+    }
+
+    [Fact]
+    public async Task FundDream_RejectsWhenDreamBecomesNonActiveDuringMembershipCheck()
+    {
+        await using var database = new FundingTestDatabase();
+        await Seed(database);
+        await StartRound(database);
+
+        database.Membership.Check = async () =>
+        {
+            await using var sideScope = database.CreateScope();
+            var sideContext = sideScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var dream = await sideContext.Dream.SingleAsync(d => d.ID == 1);
+            dream.Status = DreamStatus.Canceled;
+            await sideContext.SaveChangesAsync();
+            return true;
+        };
+
+        await using (var scope = database.CreateScope())
+        {
+            var funding = scope.ServiceProvider.GetRequiredService<IDreamFundingService>();
+            var result = await funding.FundDream(1, 10m, "main");
+            Assert.Equal(FundDreamServiceStatus.CantFundDream, result.Status);
+        }
+
+        await using var inspection = database.CreateScope();
+        var context = inspection.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(100m, await Balance(context, 1));
+        Assert.Empty(await context.Fund.ToListAsync());
+    }
+
+    [Fact]
+    public async Task FundDream_ConcurrentContributionsExceedingRoundLimit_AllowsOnlyOne()
+    {
+        await using var database = new FundingTestDatabase();
+        await Seed(database, maxPercentagePerDream: 50);
+        await StartRound(database);
+
+        var bothCheckingMembership = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrivals = 0;
+        database.Membership.Check = async () =>
+        {
+            if (Interlocked.Increment(ref arrivals) == 2)
+                bothCheckingMembership.SetResult();
+            await bothCheckingMembership.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return true;
+        };
+
+        async Task<FundDreamServiceStatus> Contribute(decimal amount)
+        {
+            await using var scope = database.CreateScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IDreamFundingService>()
+                .FundDream(1, amount, "main");
+            return result.Status;
+        }
+
+        var results = await Task.WhenAll(Contribute(30m), Contribute(30m));
+        Assert.Equal(1, results.Count(status => status == FundDreamServiceStatus.Success));
+        Assert.Equal(1, results.Count(status => status == FundDreamServiceStatus.ExceedsRoundLimit));
+
+        await using var inspection = database.CreateScope();
+        var context = inspection.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(70m, await Balance(context, 1));
+        var contribution = await context.Fund.SingleAsync();
+        Assert.Equal(30m, contribution.Amount);
+    }
+
     private static async Task StartRound(FundingTestDatabase database)
     {
         await using var scope = database.CreateScope();
@@ -285,13 +471,13 @@ public class FundingWorkflowTests
 
     private static async Task Seed(
         FundingTestDatabase database, DreamStatus firstDreamStatus = DreamStatus.ReadyForFunding,
-        decimal? nextAllocation = null)
+        decimal? nextAllocation = null, decimal cloudTotalFundsAvailable = 500m, int maxPercentagePerDream = 100)
     {
         await using var scope = database.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await context.Database.EnsureCreatedAsync();
         context.Cloud.AddRange(
-            new Cloud { ID = 1, Name = "First", Slug = "first", TotalFundsAvailable = 500m },
+            new Cloud { ID = 1, Name = "First", Slug = "first", TotalFundsAvailable = cloudTotalFundsAvailable },
             new Cloud { ID = 2, Name = "Second", Slug = "second" });
         context.Users.AddRange(
             new User { Id = "main", UserName = "main", Email = "main@example.invalid" },
@@ -313,7 +499,8 @@ public class FundingWorkflowTests
             new Dreamer { DreamID = 1, UserID = "co" });
         context.FundingRound.Add(new FundingRound
         {
-            ID = 1, CloudID = 1, AllocationPerUser = 100m, IsLastRound = nextAllocation == null,
+            ID = 1, CloudID = 1, AllocationPerUser = 100m, MaxPercentagePerDream = maxPercentagePerDream,
+            IsLastRound = nextAllocation == null,
             StartDateUtc = database.Clock.UtcNow, EndDateUtc = database.Clock.UtcNow.AddHours(1)
         });
         if (nextAllocation is decimal allocation)
@@ -344,5 +531,19 @@ public class FundingWorkflowTests
 
             return new ValueTask<InterceptionResult>(result);
         }
+    }
+
+    private sealed class RecordingBackgroundJobClient : IBackgroundJobClient
+    {
+        private int _nextId;
+        public List<(Job Job, IState State)> CreatedJobs { get; } = [];
+
+        public string Create(Job job, IState state)
+        {
+            CreatedJobs.Add((job, state));
+            return $"job-{Interlocked.Increment(ref _nextId)}";
+        }
+
+        public bool ChangeState(string jobId, IState state, string expectedState) => true;
     }
 }
