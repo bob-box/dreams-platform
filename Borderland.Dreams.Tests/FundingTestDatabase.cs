@@ -116,6 +116,8 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
 
         public Task SendEmailInBatchesAsync(IReadOnlyCollection<OutboundEmail> emails, string? tag = null) =>
             throw new InvalidOperationException("Unexpected email during a funding test.");
+
+        public bool CanSendEmail() => false;
     }
 
     private sealed class UnusedBackgroundJobClient : IBackgroundJobClient

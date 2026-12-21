@@ -82,6 +82,15 @@ public class UserService(
     public async Task UpdateWallet(string userId, WalletAction action, int amount)
     {
         int cloudId = cloudNameResolver.CloudID;
+        if (cloudId <= 0)
+            throw new InvalidOperationException("Invalid cloud context.");
+
+        if (action is not (WalletAction.Set or WalletAction.Add))
+            throw new ArgumentException("Invalid action", nameof(action));
+
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await DatabaseRowLocks.LockCloudAsync(_context, cloudId);
+
         IList<User> users = [];
 
         if (!string.IsNullOrWhiteSpace(userId))
@@ -98,7 +107,12 @@ public class UserService(
         foreach (var user in users)
         {
             var wallet = user.Wallets.SingleOrDefault(w => w.CloudID == cloudId);
-            if (wallet == null) return;
+            if (wallet == null)
+            {
+                logger.LogWarning("Skipping wallet update for user {UserId}: no wallet found in cloud {CloudId}",
+                    user.Id, cloudId);
+                continue;
+            }
 
             switch (action)
             {
@@ -108,13 +122,11 @@ public class UserService(
                 case WalletAction.Add:
                     wallet.Balance += amount;
                     break;
-                default:
-                    throw new ArgumentException("Invalid action");
             }
         }
 
         await _context.SaveChangesAsync();
-        return;
+        await transaction.CommitAsync();
     }
 
     public async Task UpdateRole(string userId, string currentUserId, string role)
