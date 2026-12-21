@@ -234,29 +234,31 @@ public class FundingRoundService(
 
         var previousStartJobId = roundToUpdate.StartJobId;
         var previousEndJobId = roundToUpdate.EndJobId;
-
-        try
-        {
-            await context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!await context.FundingRound.AnyAsync(e => e.ID == viewModel.ID))
-                return new FundingRoundServiceResult(FundingRoundServiceStatus.NotFound);
-            throw;
-        }
-
         string? newStartJobId = null;
         string? newEndJobId = null;
-        try
+
+        await using (var transaction = await context.Database.BeginTransactionAsync())
         {
-            (newStartJobId, newEndJobId) = schedulerService.ScheduleNewFundingRoundJobs(roundToUpdate);
-            await context.SaveChangesAsync();
-        }
-        catch
-        {
-            schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, newStartJobId, newEndJobId);
-            throw;
+            try
+            {
+                await context.SaveChangesAsync();
+                (newStartJobId, newEndJobId) = schedulerService.ScheduleNewFundingRoundJobs(roundToUpdate);
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, newStartJobId, newEndJobId);
+                await transaction.RollbackAsync();
+                if (!await context.FundingRound.AnyAsync(e => e.ID == viewModel.ID))
+                    return new FundingRoundServiceResult(FundingRoundServiceStatus.NotFound);
+                throw;
+            }
+            catch
+            {
+                schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, newStartJobId, newEndJobId);
+                throw;
+            }
         }
 
         schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, previousStartJobId, previousEndJobId);

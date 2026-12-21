@@ -94,40 +94,28 @@ public class FundingRoundSchedulerService(
     /// </summary>
     public void TryCancelJobIds(int fundingRoundId, int cloudId, string? startJobId, string? endJobId)
     {
-        if (!string.IsNullOrEmpty(startJobId))
-        {
-            try
-            {
-                logger.LogInformation(
-                    "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) cancelling allocation job {JobId}",
-                    fundingRoundId, cloudId, startJobId);
-                backgroundJobs.Delete(startJobId);
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(
-                    exception,
-                    "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) failed to cancel allocation job {JobId}",
-                    fundingRoundId, cloudId, startJobId);
-            }
-        }
+        TryCancelJob(fundingRoundId, cloudId, "allocation", startJobId);
+        TryCancelJob(fundingRoundId, cloudId, "end", endJobId);
+    }
 
-        if (!string.IsNullOrEmpty(endJobId))
+    private void TryCancelJob(int fundingRoundId, int cloudId, string jobType, string? jobId)
+    {
+        if (string.IsNullOrEmpty(jobId))
+            return;
+
+        try
         {
-            try
-            {
-                logger.LogInformation(
-                    "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) cancelling end job {JobId}",
-                    fundingRoundId, cloudId, endJobId);
-                backgroundJobs.Delete(endJobId);
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(
-                    exception,
-                    "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) failed to cancel end job {JobId}",
-                    fundingRoundId, cloudId, endJobId);
-            }
+            logger.LogInformation(
+                "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) cancelling {JobType} job {JobId}",
+                fundingRoundId, cloudId, jobType, jobId);
+            backgroundJobs.Delete(jobId);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) failed to cancel {JobType} job {JobId}",
+                fundingRoundId, cloudId, jobType, jobId);
         }
     }
 

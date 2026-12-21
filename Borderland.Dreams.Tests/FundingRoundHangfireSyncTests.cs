@@ -45,28 +45,87 @@ public class FundingRoundHangfireSyncTests
         var interceptor = new FaultInjectingSaveChangesInterceptor(jobs.Events);
         await using var database = new FundingTestDatabase(jobs, interceptor);
 
+        var originalStart = database.Clock.UtcNow.AddDays(1);
+        var originalEnd = database.Clock.UtcNow.AddDays(2);
         var (cloudId, roundId) = await SeedFutureFundingRoundAsync(database, "old-start", "old-end");
 
         interceptor.Enabled = true;
         interceptor.FailOnSaveCall = call => call == 2 ? new DbUpdateException("Simulated job ID save failure") : null;
 
-        await using var scope = database.CreateScope(cloudId);
-        var service = scope.ServiceProvider.GetRequiredService<IFundingRoundService>();
-
-        await Assert.ThrowsAsync<DbUpdateException>(() => service.Update(new FundingRoundViewModel
+        await using (var scope = database.CreateScope(cloudId))
         {
-            ID = roundId,
-            CloudID = cloudId,
-            StartDate = database.Clock.UtcNow.AddDays(3),
-            EndDate = database.Clock.UtcNow.AddDays(5),
-            AllocationPerUser = 250m,
-            MaxPercentagePerDream = 50m
-        }));
+            var service = scope.ServiceProvider.GetRequiredService<IFundingRoundService>();
+
+            await Assert.ThrowsAsync<DbUpdateException>(() => service.Update(new FundingRoundViewModel
+            {
+                ID = roundId,
+                CloudID = cloudId,
+                StartDate = database.Clock.UtcNow.AddDays(3),
+                EndDate = database.Clock.UtcNow.AddDays(5),
+                AllocationPerUser = 250m,
+                MaxPercentagePerDream = 50m
+            }));
+        }
 
         Assert.DoesNotContain("old-start", jobs.DeletedJobIds);
         Assert.DoesNotContain("old-end", jobs.DeletedJobIds);
         Assert.Contains("job-1", jobs.DeletedJobIds);
         Assert.Contains("job-2", jobs.DeletedJobIds);
+
+        await using var verifyScope = database.CreateScope(cloudId);
+        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var persisted = await verifyContext.FundingRound.AsNoTracking().SingleAsync(r => r.ID == roundId);
+
+        Assert.Equal(originalStart, persisted.StartDateUtc);
+        Assert.Equal(originalEnd, persisted.EndDateUtc);
+        Assert.Equal(100m, persisted.AllocationPerUser);
+        Assert.Equal(100m, persisted.MaxPercentagePerDream);
+        Assert.Equal("old-start", persisted.StartJobId);
+        Assert.Equal("old-end", persisted.EndJobId);
+    }
+
+    [Fact]
+    public async Task Update_WhenScheduleFails_RollsBackRoundAndPreservesPreviousJobs()
+    {
+        var jobs = new RecordingBackgroundJobClient
+        {
+            CreateExceptionFactory = call => call == 2 ? new InvalidOperationException("Simulated Hangfire failure") : null
+        };
+        await using var database = new FundingTestDatabase(jobs);
+
+        var originalStart = database.Clock.UtcNow.AddDays(1);
+        var originalEnd = database.Clock.UtcNow.AddDays(2);
+        var (cloudId, roundId) = await SeedFutureFundingRoundAsync(database, "old-start", "old-end");
+
+        await using (var scope = database.CreateScope(cloudId))
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IFundingRoundService>();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.Update(new FundingRoundViewModel
+            {
+                ID = roundId,
+                CloudID = cloudId,
+                StartDate = database.Clock.UtcNow.AddDays(3),
+                EndDate = database.Clock.UtcNow.AddDays(5),
+                AllocationPerUser = 250m,
+                MaxPercentagePerDream = 50m
+            }));
+        }
+
+        Assert.DoesNotContain("old-start", jobs.DeletedJobIds);
+        Assert.DoesNotContain("old-end", jobs.DeletedJobIds);
+        Assert.Contains("job-1", jobs.DeletedJobIds);
+
+        await using var verifyScope = database.CreateScope(cloudId);
+        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var persisted = await verifyContext.FundingRound.AsNoTracking().SingleAsync(r => r.ID == roundId);
+
+        Assert.Equal(originalStart, persisted.StartDateUtc);
+        Assert.Equal(originalEnd, persisted.EndDateUtc);
+        Assert.Equal(100m, persisted.AllocationPerUser);
+        Assert.Equal(100m, persisted.MaxPercentagePerDream);
+        Assert.Equal("old-start", persisted.StartJobId);
+        Assert.Equal("old-end", persisted.EndJobId);
     }
 
     [Fact]

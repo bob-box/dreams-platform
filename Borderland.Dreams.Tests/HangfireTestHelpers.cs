@@ -16,7 +16,6 @@ internal sealed class RecordingBackgroundJobClient : IBackgroundJobClient
     public List<string> DeletedJobIds { get; } = [];
 
     public Func<int, Exception?>? CreateExceptionFactory { get; set; }
-    public Func<string, Exception?>? DeleteExceptionFactory { get; set; }
 
     public string Create(Job job, IState state)
     {
@@ -35,10 +34,6 @@ internal sealed class RecordingBackgroundJobClient : IBackgroundJobClient
     {
         if (state is DeletedState)
         {
-            var exception = DeleteExceptionFactory?.Invoke(jobId);
-            if (exception != null)
-                throw exception;
-
             DeletedJobIds.Add(jobId);
             Events.Add($"delete:{jobId}");
             return true;
@@ -81,9 +76,4 @@ internal sealed class FaultInjectingSaveChangesInterceptor(List<string> events) 
         context?.ChangeTracker.Entries().Any(entry =>
             entry.Entity is not AuditLogEntry &&
             entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted) == true;
-
-    public void Reset()
-    {
-        saveCallCount = 0;
-    }
 }
