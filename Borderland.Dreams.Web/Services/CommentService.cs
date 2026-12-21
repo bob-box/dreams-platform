@@ -1,13 +1,21 @@
+using System.Security.Claims;
 using Borderland.Dreams.Authorization;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Interfaces;
+using Borderland.Dreams.Middleware;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.ViewModels;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 namespace Borderland.Dreams.Services;
 
-public class CommentService(ApplicationDbContext context, IMapperFacade mapper, IAppTime appTime) : ICommentService
+public class CommentService(
+    ApplicationDbContext context,
+    IMapperFacade mapper,
+    IAppTime appTime,
+    IAuthorizationService authorizationService,
+    ICloudNameResolver cloudNameResolver) : ICommentService
 {
     public async Task<IReadOnlyList<CommentViewModel>> GetForDream(int dreamId)
     {
@@ -49,32 +57,63 @@ public class CommentService(ApplicationDbContext context, IMapperFacade mapper, 
         return topLevelComments;
     }
 
-    public Task<CommentServiceResult> Post(int dreamId, string authorId, string? body) =>
-        Save(dreamId, authorId, body, parentCommentId: null);
+    public Task<CommentServiceResult> Post(int dreamId, string authorId, ClaimsPrincipal user, string? body) =>
+        Save(dreamId, authorId, user, body, parentCommentId: null);
 
     public Task<CommentServiceResult> Reply(
         int dreamId,
         int parentCommentId,
         string authorId,
+        ClaimsPrincipal user,
         string? body) =>
-        Save(dreamId, authorId, body, parentCommentId);
+        Save(dreamId, authorId, user, body, parentCommentId);
 
     private async Task<CommentServiceResult> Save(
         int dreamId,
         string authorId,
+        ClaimsPrincipal user,
         string? body,
         int? parentCommentId)
     {
-        var dream = await context.Dream
-            .AsNoTracking()
-            .Where(dream => dream.ID == dreamId)
-            .Select(dream => new { dream.CloudID })
-            .SingleOrDefaultAsync();
-
-        if (dream == null)
+        var cloudId = cloudNameResolver.CloudID;
+        if (cloudId <= 0)
             return new CommentServiceResult(CommentServiceStatus.DreamNotFound);
 
-        if (!await IsCloudMemberAsync(dream.CloudID, authorId))
+        var dreamData = await context.Dream
+            .AsNoTracking()
+            .Where(dream => dream.ID == dreamId && dream.CloudID == cloudId && !dream.Cloud.IsDeleted)
+            .Select(dream => new
+            {
+                dream.ID,
+                dream.CloudID,
+                dream.Status,
+                Dreamers = dream.Dreamers.Select(dreamer => new DreamerViewModel
+                {
+                    ID = dreamer.ID,
+                    DreamID = dreamer.DreamID,
+                    UserID = dreamer.UserID,
+                    IsMainDreamer = dreamer.IsMainDreamer,
+                    Name = string.Empty
+                }).ToList()
+            })
+            .SingleOrDefaultAsync();
+
+        if (dreamData == null)
+            return new CommentServiceResult(CommentServiceStatus.DreamNotFound);
+
+        var dreamViewModel = new DreamViewModel
+        {
+            ID = dreamData.ID,
+            CloudID = dreamData.CloudID,
+            Status = dreamData.Status,
+            Dreamers = dreamData.Dreamers
+        };
+
+        var authResult = await authorizationService.AuthorizeAsync(user, dreamViewModel, Operations.Read);
+        if (!authResult.Succeeded)
+            return new CommentServiceResult(CommentServiceStatus.NotAllowed);
+
+        if (!await IsCloudMemberAsync(dreamData.CloudID, authorId))
             return new CommentServiceResult(CommentServiceStatus.NotMember);
 
         var (trimmedBody, bodyError) = ValidateBody(body);
