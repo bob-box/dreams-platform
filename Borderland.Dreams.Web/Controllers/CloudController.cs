@@ -57,12 +57,13 @@ public class CloudController(
             return Challenge();
 
         var result = await cloudService.Join(id, userId);
-        if (result.Status == JoinCloudStatus.CloudNotFound)
-            return NotFound();
-        if (result.Status == JoinCloudStatus.UserNotFound)
-            return Challenge();
-
-        return RedirectToAction("Index");
+        return result.Status switch
+        {
+            JoinCloudStatus.CloudNotFound => NotFound(),
+            JoinCloudStatus.UserNotFound => Challenge(),
+            JoinCloudStatus.Success or JoinCloudStatus.AlreadyJoined => RedirectToAction("Index"),
+            _ => Problem("Unable to join this cloud. Please try again.")
+        };
     }
 
     [AllowAnonymous]

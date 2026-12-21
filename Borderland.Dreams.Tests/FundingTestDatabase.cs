@@ -27,11 +27,28 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
     public MembershipStub Membership { get; } = new();
 
     public FundingTestDatabase(params IInterceptor[] interceptors)
-        : this(new UnusedBackgroundJobClient(), interceptors)
+        : this(new UnusedBackgroundJobClient(), null, null, interceptors)
     {
     }
 
     public FundingTestDatabase(IBackgroundJobClient backgroundJobClient, params IInterceptor[] interceptors)
+        : this(backgroundJobClient, null, null, interceptors)
+    {
+    }
+
+    public FundingTestDatabase(
+        Action<IdentityBuilder>? configureIdentity,
+        Action<IServiceCollection>? configureServices = null,
+        params IInterceptor[] interceptors)
+        : this(new UnusedBackgroundJobClient(), configureIdentity, configureServices, interceptors)
+    {
+    }
+
+    private FundingTestDatabase(
+        IBackgroundJobClient backgroundJobClient,
+        Action<IdentityBuilder>? configureIdentity,
+        Action<IServiceCollection>? configureServices,
+        params IInterceptor[] interceptors)
     {
         var registrations = new ServiceCollection();
         registrations.AddLogging();
@@ -43,7 +60,7 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         registrations.AddDbContext<ApplicationDbContext>(options =>
             options.UseSqlite($"Data Source={Path.Combine(directory.FullName, "dreams.db")};Pooling=False")
                 .AddInterceptors(interceptors));
-        registrations.AddIdentityCore<User>(options =>
+        var identityBuilder = registrations.AddIdentityCore<User>(options =>
             {
                 options.Password.RequireDigit = false;
                 options.Password.RequireLowercase = false;
@@ -55,6 +72,7 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
             .AddRoles<IdentityRole>()
             .AddSignInManager()
             .AddEntityFrameworkStores<ApplicationDbContext>();
+        configureIdentity?.Invoke(identityBuilder);
         registrations.AddScoped<IAuthorizationHandler, UserIsMainDreamerAuthorizationHandler>();
         registrations.AddScoped<IAuthorizationHandler, UserIsCoDreamerAuthorizationHandler>();
         registrations.AddSingleton<IAuthorizationHandler, UserIsAdminAuthorizationHandler>();
@@ -77,6 +95,7 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
         registrations.AddSingleton<ICloudCache, CloudCache>();
         registrations.AddSingleton<HtmlSanitizer>();
         registrations.AddScoped<IMapperFacade, MapperFacade>();
+        configureServices?.Invoke(registrations);
         services = registrations.BuildServiceProvider();
     }
 
@@ -116,6 +135,8 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
 
         public Task SendEmailInBatchesAsync(IReadOnlyCollection<OutboundEmail> emails, string? tag = null) =>
             throw new InvalidOperationException("Unexpected email during a funding test.");
+
+        public bool CanSendEmail() => false;
     }
 
     private sealed class UnusedBackgroundJobClient : IBackgroundJobClient
