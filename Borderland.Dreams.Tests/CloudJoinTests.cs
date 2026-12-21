@@ -3,12 +3,9 @@ using Borderland.Dreams.Authorization;
 using Borderland.Dreams.Controllers;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Interfaces;
-using Borderland.Dreams.Mappers;
 using Borderland.Dreams.Middleware;
 using Borderland.Dreams.Models;
-using Borderland.Dreams.Services;
 using Borderland.Dreams.ViewModels;
-using Ganss.Xss;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -29,10 +26,11 @@ public class CloudJoinTests
         var walletVisibleAtRefresh = false;
         var claimVisibleAtRefresh = false;
 
-        await using var db = new CloudJoinTestDatabase();
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, tracker) = CreateDatabase();
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
-        db.SignInTracker.OnRefreshSignInAsync = async refreshedUser =>
+        tracker.OnRefreshSignInAsync = async refreshedUser =>
         {
             await using var verifyScope = db.CreateScope(cloud.ID);
             var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -53,7 +51,7 @@ public class CloudJoinTests
         var result = await cloudService.Join(cloud.ID, user.Id);
 
         Assert.Equal(JoinCloudStatus.Success, result.Status);
-        Assert.Equal(1, db.SignInTracker.RefreshCallCount);
+        Assert.Equal(1, tracker.RefreshCallCount);
         Assert.True(walletVisibleAtRefresh, "Wallet must be committed before RefreshSignInAsync is called.");
         Assert.True(claimVisibleAtRefresh, "JoinedCloud claim must be committed before RefreshSignInAsync is called.");
     }
@@ -61,8 +59,9 @@ public class CloudJoinTests
     [Fact]
     public async Task Join_WhenAddClaimFails_RollsBackWalletAndDoesNotRefreshSignIn()
     {
-        await using var db = new CloudJoinTestDatabase(failAddClaim: true);
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, tracker) = CreateDatabase(failAddClaim: true);
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
         await using var scope = db.CreateScope(cloud.ID);
         var cloudService = scope.ServiceProvider.GetRequiredService<ICloudService>();
@@ -70,25 +69,17 @@ public class CloudJoinTests
         var result = await cloudService.Join(cloud.ID, user.Id);
 
         Assert.Equal(JoinCloudStatus.Failed, result.Status);
-        Assert.Equal(0, db.SignInTracker.RefreshCallCount);
-
-        await using var verifyScope = db.CreateScope(cloud.ID);
-        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var persistedUser = await verifyUserManager.FindByIdAsync(user.Id);
-
-        Assert.Equal(0, await verifyContext.Wallet.CountAsync(w => w.UserID == user.Id && w.CloudID == cloud.ID));
-        Assert.DoesNotContain(
-            await verifyUserManager.GetClaimsAsync(persistedUser!),
-            c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloud.ID.ToString());
+        Assert.Equal(0, tracker.RefreshCallCount);
+        await AssertMembershipStateAsync(db, cloud.ID, user.Id, expectedWallets: 0, expectedClaims: 0);
     }
 
     [Fact]
     public async Task Join_WhenWalletPersistenceFails_DoesNotAddClaimOrRefreshSignIn()
     {
         var failingInterceptor = new FailingWalletSaveInterceptor();
-        await using var db = new CloudJoinTestDatabase(interceptors: failingInterceptor);
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, tracker) = CreateDatabase(interceptors: failingInterceptor);
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
         failingInterceptor.Enabled = true;
 
@@ -97,24 +88,16 @@ public class CloudJoinTests
 
         await Assert.ThrowsAsync<DbUpdateException>(() => cloudService.Join(cloud.ID, user.Id));
 
-        Assert.Equal(0, db.SignInTracker.RefreshCallCount);
-
-        await using var verifyScope = db.CreateScope(cloud.ID);
-        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var persistedUser = await verifyUserManager.FindByIdAsync(user.Id);
-
-        Assert.Equal(0, await verifyContext.Wallet.CountAsync(w => w.UserID == user.Id && w.CloudID == cloud.ID));
-        Assert.DoesNotContain(
-            await verifyUserManager.GetClaimsAsync(persistedUser!),
-            c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloud.ID.ToString());
+        Assert.Equal(0, tracker.RefreshCallCount);
+        await AssertMembershipStateAsync(db, cloud.ID, user.Id, expectedWallets: 0, expectedClaims: 0);
     }
 
     [Fact]
     public async Task Join_WhenAlreadyJoined_ReturnsAlreadyJoinedWithoutRefreshingSignIn()
     {
-        await using var db = new CloudJoinTestDatabase();
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, tracker) = CreateDatabase();
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
         await using (var firstScope = db.CreateScope(cloud.ID))
         {
@@ -130,25 +113,16 @@ public class CloudJoinTests
             Assert.Equal(JoinCloudStatus.AlreadyJoined, secondResult.Status);
         }
 
-        Assert.Equal(1, db.SignInTracker.RefreshCallCount);
-
-        await using var verifyScope = db.CreateScope(cloud.ID);
-        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var persistedUser = await verifyUserManager.FindByIdAsync(user.Id);
-        var joinedClaims = (await verifyUserManager.GetClaimsAsync(persistedUser!))
-            .Where(c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloud.ID.ToString())
-            .ToList();
-
-        Assert.Equal(1, await verifyContext.Wallet.CountAsync(w => w.UserID == user.Id && w.CloudID == cloud.ID));
-        Assert.Single(joinedClaims);
+        Assert.Equal(1, tracker.RefreshCallCount);
+        await AssertMembershipStateAsync(db, cloud.ID, user.Id, expectedWallets: 1, expectedClaims: 1);
     }
 
     [Fact]
     public async Task Join_WhenConcurrent_CreatesSingleWalletAndSingleClaimWithoutThrowing()
     {
-        await using var db = new CloudJoinTestDatabase();
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, _) = CreateDatabase();
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
         var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tasks = Enumerable.Range(0, 4).Select(async _ =>
@@ -166,24 +140,15 @@ public class CloudJoinTests
             r.Status is JoinCloudStatus.Success or JoinCloudStatus.AlreadyJoined,
             $"Unexpected join status: {r.Status}"));
         Assert.Contains(results, r => r.Status == JoinCloudStatus.Success);
-
-        await using var verifyScope = db.CreateScope(cloud.ID);
-        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var persistedUser = await verifyUserManager.FindByIdAsync(user.Id);
-        var joinedClaims = (await verifyUserManager.GetClaimsAsync(persistedUser!))
-            .Where(c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloud.ID.ToString())
-            .ToList();
-
-        Assert.Equal(1, await verifyContext.Wallet.CountAsync(w => w.UserID == user.Id && w.CloudID == cloud.ID));
-        Assert.Single(joinedClaims);
+        await AssertMembershipStateAsync(db, cloud.ID, user.Id, expectedWallets: 1, expectedClaims: 1);
     }
 
     [Fact]
     public async Task Join_WhenClaimExistsWithoutWallet_RepairsMissingWallet()
     {
-        await using var db = new CloudJoinTestDatabase();
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, tracker) = CreateDatabase();
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
         await using (var setupScope = db.CreateScope(cloud.ID))
         {
@@ -199,25 +164,16 @@ public class CloudJoinTests
             Assert.Equal(JoinCloudStatus.Success, result.Status);
         }
 
-        Assert.Equal(1, db.SignInTracker.RefreshCallCount);
-
-        await using var verifyScope = db.CreateScope(cloud.ID);
-        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var verifiedUser = await verifyUserManager.FindByIdAsync(user.Id);
-        var joinedClaims = (await verifyUserManager.GetClaimsAsync(verifiedUser!))
-            .Where(c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloud.ID.ToString())
-            .ToList();
-
-        Assert.Equal(1, await verifyContext.Wallet.CountAsync(w => w.UserID == user.Id && w.CloudID == cloud.ID));
-        Assert.Single(joinedClaims);
+        Assert.Equal(1, tracker.RefreshCallCount);
+        await AssertMembershipStateAsync(db, cloud.ID, user.Id, expectedWallets: 1, expectedClaims: 1);
     }
 
     [Fact]
     public async Task Join_WhenWalletExistsWithoutClaim_RepairsMissingClaim()
     {
-        await using var db = new CloudJoinTestDatabase();
-        var (cloud, user) = await db.SeedCloudAndUserAsync();
+        var (db, tracker) = CreateDatabase();
+        await using var _ = db;
+        var (cloud, user) = await SeedCloudAndUserAsync(db);
 
         await using (var setupScope = db.CreateScope(cloud.ID))
         {
@@ -233,18 +189,8 @@ public class CloudJoinTests
             Assert.Equal(JoinCloudStatus.Success, result.Status);
         }
 
-        Assert.Equal(1, db.SignInTracker.RefreshCallCount);
-
-        await using var verifyScope = db.CreateScope(cloud.ID);
-        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var verifiedUser = await verifyUserManager.FindByIdAsync(user.Id);
-        var joinedClaims = (await verifyUserManager.GetClaimsAsync(verifiedUser!))
-            .Where(c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloud.ID.ToString())
-            .ToList();
-
-        Assert.Equal(1, await verifyContext.Wallet.CountAsync(w => w.UserID == user.Id && w.CloudID == cloud.ID));
-        Assert.Single(joinedClaims);
+        Assert.Equal(1, tracker.RefreshCallCount);
+        await AssertMembershipStateAsync(db, cloud.ID, user.Id, expectedWallets: 1, expectedClaims: 1);
     }
 
     [Fact]
@@ -274,6 +220,58 @@ public class CloudJoinTests
 
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal("Index", redirect.ActionName);
+    }
+
+    private static (FundingTestDatabase Database, SignInRefreshTracker Tracker) CreateDatabase(
+        bool failAddClaim = false,
+        params IInterceptor[] interceptors)
+    {
+        var tracker = new SignInRefreshTracker();
+        var database = new FundingTestDatabase(
+            configureIdentity: identityBuilder =>
+            {
+                identityBuilder.AddSignInManager<RecordingSignInManager>();
+                if (failAddClaim)
+                    identityBuilder.AddUserManager<FailingAddClaimUserManager>();
+            },
+            configureServices: services => services.AddSingleton(tracker),
+            interceptors: interceptors);
+        return (database, tracker);
+    }
+
+    private static async Task<(Cloud Cloud, User User)> SeedCloudAndUserAsync(FundingTestDatabase db)
+    {
+        await using var scope = db.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await context.Database.EnsureCreatedAsync();
+
+        var cloud = new Cloud { Name = "Test Cloud", Slug = "test-cloud" };
+        var user = new User { Id = "user-1", UserName = "user1@dreams.com", Email = "user1@dreams.com", Name = "Dreamer" };
+
+        context.Cloud.Add(cloud);
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        return (cloud, user);
+    }
+
+    private static async Task AssertMembershipStateAsync(
+        FundingTestDatabase db,
+        int cloudId,
+        string userId,
+        int expectedWallets,
+        int expectedClaims)
+    {
+        await using var verifyScope = db.CreateScope(cloudId);
+        var verifyContext = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var verifyUserManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var verifiedUser = await verifyUserManager.FindByIdAsync(userId);
+        var joinedClaims = (await verifyUserManager.GetClaimsAsync(verifiedUser!))
+            .Where(c => c.Type == Constants.JOINED_CLOUD_CLAIM && c.Value == cloudId.ToString())
+            .ToList();
+
+        Assert.Equal(expectedWallets, await verifyContext.Wallet.CountAsync(w => w.UserID == userId && w.CloudID == cloudId));
+        Assert.Equal(expectedClaims, joinedClaims.Count);
     }
 
     private static CloudController CreateCloudController(
@@ -388,84 +386,6 @@ public class CloudJoinTests
             }
 
             return base.SavingChangesAsync(eventData, result, cancellationToken);
-        }
-    }
-
-    private sealed class CloudJoinTestDatabase : IAsyncDisposable
-    {
-        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("dreams-join-test-");
-        private readonly ServiceProvider services;
-
-        public SignInRefreshTracker SignInTracker { get; } = new();
-
-        public CloudJoinTestDatabase(bool failAddClaim = false, params IInterceptor[] interceptors)
-        {
-            var registrations = new ServiceCollection();
-            registrations.AddLogging();
-            registrations.AddOptions();
-            registrations.AddHttpContextAccessor();
-            registrations.AddAuthorizationCore();
-            registrations.AddAuthentication();
-
-            registrations.AddDbContext<ApplicationDbContext>(options =>
-                options.UseSqlite($"Data Source={Path.Combine(directory.FullName, "dreams.db")};Pooling=False")
-                    .AddInterceptors(interceptors));
-
-            var identityBuilder = registrations.AddIdentityCore<User>(options =>
-                {
-                    options.Password.RequireDigit = false;
-                    options.Password.RequireLowercase = false;
-                    options.Password.RequireNonAlphanumeric = false;
-                    options.Password.RequireUppercase = false;
-                    options.Password.RequiredLength = 6;
-                    options.Password.RequiredUniqueChars = 1;
-                })
-                .AddRoles<IdentityRole>()
-                .AddSignInManager<RecordingSignInManager>()
-                .AddEntityFrameworkStores<ApplicationDbContext>();
-
-            if (failAddClaim)
-                identityBuilder.AddUserManager<FailingAddClaimUserManager>();
-
-            registrations.AddSingleton(SignInTracker);
-            registrations.AddSingleton<IAppTime>(new FundingTestDatabase.TestClock());
-            registrations.AddScoped<ICloudNameResolver, CloudNameResolver>();
-            registrations.AddMemoryCache();
-            registrations.AddSingleton<ICloudCache, CloudCache>();
-            registrations.AddSingleton<HtmlSanitizer>();
-            registrations.AddScoped<IMapperFacade, MapperFacade>();
-            registrations.AddScoped<ICloudService, CloudService>();
-
-            services = registrations.BuildServiceProvider();
-        }
-
-        public AsyncServiceScope CreateScope(int cloudId = 1)
-        {
-            var scope = services.CreateAsyncScope();
-            scope.ServiceProvider.GetRequiredService<ICloudNameResolver>().CloudID = cloudId;
-            return scope;
-        }
-
-        public async Task<(Cloud Cloud, User User)> SeedCloudAndUserAsync()
-        {
-            await using var scope = CreateScope();
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await context.Database.EnsureCreatedAsync();
-
-            var cloud = new Cloud { Name = "Test Cloud", Slug = "test-cloud" };
-            var user = new User { Id = "user-1", UserName = "user1@dreams.com", Email = "user1@dreams.com", Name = "Dreamer" };
-
-            context.Cloud.Add(cloud);
-            context.Users.Add(user);
-            await context.SaveChangesAsync();
-
-            return (cloud, user);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await services.DisposeAsync();
-            directory.Delete(recursive: true);
         }
     }
 }

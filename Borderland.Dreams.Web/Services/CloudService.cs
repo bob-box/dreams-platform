@@ -137,13 +137,9 @@ public class CloudService(
             return new JoinCloudResult(JoinCloudStatus.UserNotFound);
 
         var claim = new Claim(Constants.JOINED_CLOUD_CLAIM, cloudId.ToString());
-        var hasWallet = await context.Wallet
-            .AsNoTracking()
-            .AnyAsync(w => w.UserID == user.Id && w.CloudID == cloudId);
-        var userClaims = await userManager.GetClaimsAsync(user);
-        var hasClaim = userClaims.Any(c => c.Type == claim.Type && c.Value == claim.Value);
+        var (hasWallet, hasClaim) = await GetJoinStateAsync(user.Id, cloudId, claim);
 
-        if (hasClaim && hasWallet)
+        if (hasWallet && hasClaim)
             return new JoinCloudResult(JoinCloudStatus.AlreadyJoined);
 
         await using var transaction = context.Database.IsRelational() && context.Database.CurrentTransaction == null
@@ -166,10 +162,8 @@ public class CloudService(
                 if (transaction != null)
                     await transaction.RollbackAsync();
 
-                var walletExists = await context.Wallet
-                    .AsNoTracking()
-                    .AnyAsync(w => w.UserID == user.Id && w.CloudID == cloudId);
-                if (walletExists)
+                var (walletExists, claimExists) = await GetJoinStateAsync(user.Id, cloudId, claim);
+                if (walletExists && claimExists)
                     return new JoinCloudResult(JoinCloudStatus.AlreadyJoined);
 
                 throw;
@@ -191,11 +185,8 @@ public class CloudService(
                     await context.SaveChangesAsync();
                 }
 
-                var alreadyJoinedConcurrently =
-                    await context.Wallet.AsNoTracking().AnyAsync(w => w.UserID == user.Id && w.CloudID == cloudId) &&
-                    await context.UserClaims.AsNoTracking().AnyAsync(c =>
-                        c.UserId == user.Id && c.ClaimType == claim.Type && c.ClaimValue == claim.Value);
-                if (alreadyJoinedConcurrently)
+                var (walletExists, claimExists) = await GetJoinStateAsync(user.Id, cloudId, claim);
+                if (walletExists && claimExists)
                     return new JoinCloudResult(JoinCloudStatus.AlreadyJoined);
 
                 return new JoinCloudResult(JoinCloudStatus.Failed);
@@ -208,6 +199,17 @@ public class CloudService(
         await signInManager.RefreshSignInAsync(user);
 
         return new JoinCloudResult(JoinCloudStatus.Success);
+    }
+
+    private async Task<(bool HasWallet, bool HasClaim)> GetJoinStateAsync(string userId, int cloudId, Claim claim)
+    {
+        var hasWallet = await context.Wallet
+            .AsNoTracking()
+            .AnyAsync(w => w.UserID == userId && w.CloudID == cloudId);
+        var hasClaim = await context.UserClaims
+            .AsNoTracking()
+            .AnyAsync(c => c.UserId == userId && c.ClaimType == claim.Type && c.ClaimValue == claim.Value);
+        return (hasWallet, hasClaim);
     }
 
     public async Task<bool> UserHasJoinedCloud(string userId)
