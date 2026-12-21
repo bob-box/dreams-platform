@@ -24,7 +24,10 @@ public class CommentController(
         [ModelBinder(Name = CommentRequestParameterNames.DreamId)] int dreamId,
         [Bind("Body")] CommentPostViewModel input)
     {
-        var authorId = userManager.GetUserId(User) ?? throw new UnauthorizedAccessException("Not logged in");
+        var authorId = userManager.GetUserId(User);
+        if (string.IsNullOrWhiteSpace(authorId))
+            return Challenge();
+
         var result = await commentService.Post(dreamId, authorId, input.Body);
         return result.Status switch
         {
@@ -44,7 +47,10 @@ public class CommentController(
         int parentCommentId,
         [Bind("Body")] CommentPostViewModel input)
     {
-        var authorId = userManager.GetUserId(User) ?? throw new UnauthorizedAccessException("Not logged in");
+        var authorId = userManager.GetUserId(User);
+        if (string.IsNullOrWhiteSpace(authorId))
+            return Challenge();
+
         var result = await commentService.Reply(dreamId, parentCommentId, authorId, input.Body);
         return result.Status switch
         {
@@ -69,7 +75,10 @@ public class CommentController(
         int commentId,
         [Bind("Body")] CommentPostViewModel input)
     {
-        var authorId = userManager.GetUserId(User) ?? throw new UnauthorizedAccessException("Not logged in");
+        var authorId = userManager.GetUserId(User);
+        if (string.IsNullOrWhiteSpace(authorId))
+            return Challenge();
+
         var result = await commentService.Edit(dreamId, commentId, authorId, input.Body);
         return result.Status switch
         {
@@ -91,7 +100,10 @@ public class CommentController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(int dreamId, int commentId)
     {
-        var actorId = userManager.GetUserId(User) ?? throw new UnauthorizedAccessException("Not logged in");
+        var actorId = userManager.GetUserId(User);
+        if (string.IsNullOrWhiteSpace(actorId))
+            return Challenge();
+
         if (cloudResolver.CloudID <= 0)
             return NotFound();
 

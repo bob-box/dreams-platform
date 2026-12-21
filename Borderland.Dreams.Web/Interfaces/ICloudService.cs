@@ -9,7 +9,8 @@ public enum JoinCloudStatus
     Success,
     CloudNotFound,
     UserNotFound,
-    AlreadyJoined
+    AlreadyJoined,
+    Failed
 }
 public enum CloudServiceStatus
 {

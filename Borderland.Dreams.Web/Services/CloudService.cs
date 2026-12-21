@@ -136,18 +136,76 @@ public class CloudService(
         if (user == null)
             return new JoinCloudResult(JoinCloudStatus.UserNotFound);
 
-        var userClaims = await userManager.GetClaimsAsync(user);
         var claim = new Claim(Constants.JOINED_CLOUD_CLAIM, cloudId.ToString());
-        var hasAlreadyJoined = userClaims.Any(c => c.Type == claim.Type && c.Value == claim.Value);
+        var hasWallet = await context.Wallet
+            .AsNoTracking()
+            .AnyAsync(w => w.UserID == user.Id && w.CloudID == cloudId);
+        var userClaims = await userManager.GetClaimsAsync(user);
+        var hasClaim = userClaims.Any(c => c.Type == claim.Type && c.Value == claim.Value);
 
-        if (hasAlreadyJoined)
+        if (hasClaim && hasWallet)
             return new JoinCloudResult(JoinCloudStatus.AlreadyJoined);
 
-        await userManager.AddClaimAsync(user, claim);
-        await signInManager.RefreshSignInAsync(user);
+        await using var transaction = context.Database.IsRelational() && context.Database.CurrentTransaction == null
+            ? await context.Database.BeginTransactionAsync()
+            : null;
 
-        user.Wallets.Add(new Wallet(){ CloudID = cloudId });
-        await context.SaveChangesAsync();
+        Wallet? createdWallet = null;
+        if (!hasWallet)
+        {
+            createdWallet = new Wallet { UserID = user.Id, CloudID = cloudId };
+            context.Wallet.Add(createdWallet);
+
+            try
+            {
+                await context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                context.Entry(createdWallet).State = EntityState.Detached;
+                if (transaction != null)
+                    await transaction.RollbackAsync();
+
+                var walletExists = await context.Wallet
+                    .AsNoTracking()
+                    .AnyAsync(w => w.UserID == user.Id && w.CloudID == cloudId);
+                if (walletExists)
+                    return new JoinCloudResult(JoinCloudStatus.AlreadyJoined);
+
+                throw;
+            }
+        }
+
+        if (!hasClaim)
+        {
+            var addClaimResult = await userManager.AddClaimAsync(user, claim);
+            if (!addClaimResult.Succeeded)
+            {
+                if (transaction != null)
+                {
+                    await transaction.RollbackAsync();
+                }
+                else if (createdWallet != null)
+                {
+                    context.Wallet.Remove(createdWallet);
+                    await context.SaveChangesAsync();
+                }
+
+                var alreadyJoinedConcurrently =
+                    await context.Wallet.AsNoTracking().AnyAsync(w => w.UserID == user.Id && w.CloudID == cloudId) &&
+                    await context.UserClaims.AsNoTracking().AnyAsync(c =>
+                        c.UserId == user.Id && c.ClaimType == claim.Type && c.ClaimValue == claim.Value);
+                if (alreadyJoinedConcurrently)
+                    return new JoinCloudResult(JoinCloudStatus.AlreadyJoined);
+
+                return new JoinCloudResult(JoinCloudStatus.Failed);
+            }
+        }
+
+        if (transaction != null)
+            await transaction.CommitAsync();
+
+        await signInManager.RefreshSignInAsync(user);
 
         return new JoinCloudResult(JoinCloudStatus.Success);
     }

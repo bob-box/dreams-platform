@@ -532,7 +532,10 @@ public class DreamController(
     [HttpGet]
     public async Task<IActionResult> GetFundingModal(int dreamId)
     {
-        var userId = GetCurrentUserId() ?? throw new UnauthorizedAccessException("Not logged in");
+        var userId = GetCurrentUserId();
+        if (string.IsNullOrWhiteSpace(userId))
+            return Challenge();
+
         var result = await dreamFundingService.GetFundingModal(dreamId, userId);
         return result.Status switch
         {
@@ -548,7 +551,10 @@ public class DreamController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Fund(int dreamId, decimal amount)
     {
-        var userId = GetCurrentUserId() ?? throw new UnauthorizedAccessException("Not logged in");
+        var userId = GetCurrentUserId();
+        if (string.IsNullOrWhiteSpace(userId))
+            return Challenge();
+
         var result = await dreamFundingService.FundDream(dreamId, amount, userId);
         return result.Status switch
         {
