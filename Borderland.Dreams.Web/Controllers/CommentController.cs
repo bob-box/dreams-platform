@@ -30,8 +30,7 @@ public class CommentController(
         {
             CommentServiceStatus.Success => RedirectToComment(dreamId, result.CommentId!.Value),
             CommentServiceStatus.DreamNotFound => NotFound(),
-            CommentServiceStatus.NotAllowed => Forbid(),
-            CommentServiceStatus.NotMember => Forbid(),
+            CommentServiceStatus.NotAllowed or CommentServiceStatus.NotMember => Forbid(),
             CommentServiceStatus.InvalidBody => ReturnInvalidComment(dreamId, input, result.ErrorMessage!),
             _ => BadRequest("Unable to post comment.")
         };
@@ -51,10 +50,9 @@ public class CommentController(
         {
             CommentServiceStatus.Success => RedirectToComment(dreamId, result.CommentId!.Value),
             CommentServiceStatus.DreamNotFound => NotFound(),
-            CommentServiceStatus.NotAllowed => Forbid(),
             CommentServiceStatus.InvalidParent => NotFound(),
             CommentServiceStatus.CommentDeleted => Conflict("This thread is closed to new replies."),
-            CommentServiceStatus.NotMember => Forbid(),
+            CommentServiceStatus.NotAllowed or CommentServiceStatus.NotMember => Forbid(),
             CommentServiceStatus.InvalidBody => ReturnInvalidReply(
                 dreamId,
                 parentCommentId,

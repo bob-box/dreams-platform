@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Borderland.Dreams.Authorization;
+using Borderland.Dreams.Authorization.Dream;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Enums;
 using Borderland.Dreams.Interfaces;
@@ -47,42 +48,8 @@ public class DreamService(
         return new DreamServiceResult(DreamServiceStatus.Success, dream);
     }
 
-    public async Task<DreamServiceStatus> AuthorizeRead(int id)
-    {
-        var cloudId = cloudNameService.CloudID;
-        var dreamData = await context.Dream
-            .AsNoTracking()
-            .Where(d => d.ID == id && d.CloudID == cloudId)
-            .Select(d => new
-            {
-                d.ID,
-                d.CloudID,
-                d.Status,
-                Dreamers = d.Dreamers.Select(dreamer => new DreamerViewModel
-                {
-                    ID = dreamer.ID,
-                    DreamID = dreamer.DreamID,
-                    UserID = dreamer.UserID,
-                    IsMainDreamer = dreamer.IsMainDreamer,
-                    Name = string.Empty
-                }).ToList()
-            })
-            .SingleOrDefaultAsync();
-
-        if (dreamData == null)
-            return DreamServiceStatus.NotFound;
-
-        var dream = new DreamViewModel
-        {
-            ID = dreamData.ID,
-            CloudID = dreamData.CloudID,
-            Status = dreamData.Status,
-            Dreamers = dreamData.Dreamers
-        };
-
-        var authorizationFailure = await AuthorizeAsync(dream, Operations.Read);
-        return authorizationFailure?.Status ?? DreamServiceStatus.Success;
-    }
+    public Task<DreamServiceStatus> AuthorizeRead(int id) =>
+        authorizationService.AuthorizeDreamReadAsync(context, CurrentUser, cloudNameService.CloudID, id);
 
     public async Task<IReadOnlyList<MyDreamViewModel>> GetDreamsByUserId(string userId)
     {

@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Borderland.Dreams.Authorization;
+using Borderland.Dreams.Authorization.Dream;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Enums;
 using Borderland.Dreams.Interfaces;
@@ -38,38 +38,10 @@ public class FavoriteDreamService(
         if (string.IsNullOrWhiteSpace(userId))
             return new FavoriteDreamServiceResult(FavoriteDreamServiceStatus.NotAllowed);
 
-        var dreamData = await context.Dream
-            .AsNoTracking()
-            .Where(d => d.ID == dreamId && d.CloudID == cloudId && !d.Cloud.IsDeleted)
-            .Select(d => new
-            {
-                d.ID,
-                d.CloudID,
-                d.Status,
-                Dreamers = d.Dreamers.Select(dreamer => new DreamerViewModel
-                {
-                    ID = dreamer.ID,
-                    DreamID = dreamer.DreamID,
-                    UserID = dreamer.UserID,
-                    IsMainDreamer = dreamer.IsMainDreamer,
-                    Name = string.Empty
-                }).ToList()
-            })
-            .SingleOrDefaultAsync();
-
-        if (dreamData == null)
+        var readAuth = await authorizationService.AuthorizeDreamReadAsync(context, user, cloudId, dreamId);
+        if (readAuth == DreamServiceStatus.NotFound)
             return new FavoriteDreamServiceResult(FavoriteDreamServiceStatus.NotFound);
-
-        var dreamViewModel = new DreamViewModel
-        {
-            ID = dreamData.ID,
-            CloudID = dreamData.CloudID,
-            Status = dreamData.Status,
-            Dreamers = dreamData.Dreamers
-        };
-
-        var authResult = await authorizationService.AuthorizeAsync(user, dreamViewModel, Operations.Read);
-        if (!authResult.Succeeded)
+        if (readAuth == DreamServiceStatus.NotAllowed)
             return new FavoriteDreamServiceResult(FavoriteDreamServiceStatus.NotAllowed);
 
         if (isFavorite)

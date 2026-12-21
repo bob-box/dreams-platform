@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Borderland.Dreams.Authorization;
+using Borderland.Dreams.Authorization.Dream;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Middleware;
@@ -76,44 +77,13 @@ public class CommentService(
         int? parentCommentId)
     {
         var cloudId = cloudNameResolver.CloudID;
-        if (cloudId <= 0)
+        var readAuth = await authorizationService.AuthorizeDreamReadAsync(context, user, cloudId, dreamId);
+        if (readAuth == DreamServiceStatus.NotFound)
             return new CommentServiceResult(CommentServiceStatus.DreamNotFound);
-
-        var dreamData = await context.Dream
-            .AsNoTracking()
-            .Where(dream => dream.ID == dreamId && dream.CloudID == cloudId && !dream.Cloud.IsDeleted)
-            .Select(dream => new
-            {
-                dream.ID,
-                dream.CloudID,
-                dream.Status,
-                Dreamers = dream.Dreamers.Select(dreamer => new DreamerViewModel
-                {
-                    ID = dreamer.ID,
-                    DreamID = dreamer.DreamID,
-                    UserID = dreamer.UserID,
-                    IsMainDreamer = dreamer.IsMainDreamer,
-                    Name = string.Empty
-                }).ToList()
-            })
-            .SingleOrDefaultAsync();
-
-        if (dreamData == null)
-            return new CommentServiceResult(CommentServiceStatus.DreamNotFound);
-
-        var dreamViewModel = new DreamViewModel
-        {
-            ID = dreamData.ID,
-            CloudID = dreamData.CloudID,
-            Status = dreamData.Status,
-            Dreamers = dreamData.Dreamers
-        };
-
-        var authResult = await authorizationService.AuthorizeAsync(user, dreamViewModel, Operations.Read);
-        if (!authResult.Succeeded)
+        if (readAuth == DreamServiceStatus.NotAllowed)
             return new CommentServiceResult(CommentServiceStatus.NotAllowed);
 
-        if (!await IsCloudMemberAsync(dreamData.CloudID, authorId))
+        if (!await IsCloudMemberAsync(cloudId, authorId))
             return new CommentServiceResult(CommentServiceStatus.NotMember);
 
         var (trimmedBody, bodyError) = ValidateBody(body);

@@ -346,24 +346,20 @@ public class CommentRequestTests
                 using var outsiderClient = await LogInAsync(app, email);
                 var token = AntiforgeryToken(await outsiderClient.GetStringAsync($"/{activeDream.Cloud.Slug}/dream/details/{activeDream.ID}"));
 
-                using var postResp = await outsiderClient.PostAsync(
+                using var postResp = await PostCommentBodyAsync(
+                    outsiderClient,
                     $"/{activeDream.Cloud.Slug}/comment/postcomment?dreamId={dreamId}",
-                    new FormUrlEncodedContent(new Dictionary<string, string>
-                    {
-                        ["Body"] = "Unauthorized IDOR post",
-                        ["__RequestVerificationToken"] = token
-                    }));
+                    "Unauthorized IDOR post",
+                    token);
                 Assert.Equal(HttpStatusCode.Redirect, postResp.StatusCode);
                 Assert.True(postResp.Headers.Location?.IsAbsoluteUri == true, $"Expected AccessDenied redirect, got '{postResp.Headers.Location}'.");
                 Assert.Equal("/Identity/Account/AccessDenied", postResp.Headers.Location!.AbsolutePath, ignoreCase: true);
 
-                using var replyResp = await outsiderClient.PostAsync(
+                using var replyResp = await PostCommentBodyAsync(
+                    outsiderClient,
                     $"/{activeDream.Cloud.Slug}/comment/replytocomment?dreamId={dreamId}&parentCommentId={parentId}",
-                    new FormUrlEncodedContent(new Dictionary<string, string>
-                    {
-                        ["Body"] = "Unauthorized IDOR reply",
-                        ["__RequestVerificationToken"] = token
-                    }));
+                    "Unauthorized IDOR reply",
+                    token);
                 Assert.Equal(HttpStatusCode.Redirect, replyResp.StatusCode);
                 Assert.True(replyResp.Headers.Location?.IsAbsoluteUri == true, $"Expected AccessDenied redirect, got '{replyResp.Headers.Location}'.");
                 Assert.Equal("/Identity/Account/AccessDenied", replyResp.Headers.Location!.AbsolutePath, ignoreCase: true);
@@ -403,22 +399,18 @@ public class CommentRequestTests
             using var memberClient = await LogInAsync(app, member.Email!);
             var token = AntiforgeryToken(await memberClient.GetStringAsync($"/{activeDream.Cloud.Slug}/dream/details/{activeDream.ID}"));
 
-            using var crossCloudPost = await memberClient.PostAsync(
+            using var crossCloudPost = await PostCommentBodyAsync(
+                memberClient,
                 $"/{otherCloud.Slug}/comment/postcomment?dreamId={activeDream.ID}",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["Body"] = "Cross-cloud post",
-                    ["__RequestVerificationToken"] = token
-                }));
+                "Cross-cloud post",
+                token);
             Assert.Equal(HttpStatusCode.NotFound, crossCloudPost.StatusCode);
 
-            using var crossCloudReply = await memberClient.PostAsync(
+            using var crossCloudReply = await PostCommentBodyAsync(
+                memberClient,
                 $"/{otherCloud.Slug}/comment/replytocomment?dreamId={activeDream.ID}&parentCommentId={existingComment.ID}",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["Body"] = "Cross-cloud reply",
-                    ["__RequestVerificationToken"] = token
-                }));
+                "Cross-cloud reply",
+                token);
             Assert.Equal(HttpStatusCode.NotFound, crossCloudReply.StatusCode);
 
             Assert.Equal(1, await db.Comment.CountAsync());
@@ -484,45 +476,37 @@ public class CommentRequestTests
             var adminToken = AntiforgeryToken(await adminClient.GetStringAsync($"/{slug}/dream/details/{draftDream.ID}"));
 
             // Main dreamer posts on Draft; Co-dreamer posts on Hidden.
-            using var mainDraftPost = await mainClient.PostAsync(
+            using var mainDraftPost = await PostCommentBodyAsync(
+                mainClient,
                 $"/{slug}/comment/postcomment?dreamId={draftDream.ID}",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["Body"] = "Main dreamer draft post",
-                    ["__RequestVerificationToken"] = mainToken
-                }));
+                "Main dreamer draft post",
+                mainToken);
             Assert.Equal(HttpStatusCode.Redirect, mainDraftPost.StatusCode);
             var draftParent = await db.Comment.SingleAsync(c => c.Body == "Main dreamer draft post");
             Assert.Equal($"/{slug}/dream/details/{draftDream.ID}#comment-{draftParent.ID}", mainDraftPost.Headers.Location?.OriginalString);
 
-            using var coHiddenPost = await coClient.PostAsync(
+            using var coHiddenPost = await PostCommentBodyAsync(
+                coClient,
                 $"/{slug}/comment/postcomment?dreamId={hiddenDream.ID}",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["Body"] = "Co-dreamer hidden post",
-                    ["__RequestVerificationToken"] = coToken
-                }));
+                "Co-dreamer hidden post",
+                coToken);
             Assert.Equal(HttpStatusCode.Redirect, coHiddenPost.StatusCode);
             var hiddenParent = await db.Comment.SingleAsync(c => c.Body == "Co-dreamer hidden post");
             Assert.Equal($"/{slug}/dream/details/{hiddenDream.ID}#comment-{hiddenParent.ID}", coHiddenPost.Headers.Location?.OriginalString);
 
             // Co-dreamer replies on Draft; Main dreamer replies on Hidden.
-            using var coDraftReply = await coClient.PostAsync(
+            using var coDraftReply = await PostCommentBodyAsync(
+                coClient,
                 $"/{slug}/comment/replytocomment?dreamId={draftDream.ID}&parentCommentId={draftParent.ID}",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["Body"] = "Co-dreamer draft reply",
-                    ["__RequestVerificationToken"] = coToken
-                }));
+                "Co-dreamer draft reply",
+                coToken);
             Assert.Equal(HttpStatusCode.Redirect, coDraftReply.StatusCode);
 
-            using var mainHiddenReply = await mainClient.PostAsync(
+            using var mainHiddenReply = await PostCommentBodyAsync(
+                mainClient,
                 $"/{slug}/comment/replytocomment?dreamId={hiddenDream.ID}&parentCommentId={hiddenParent.ID}",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["Body"] = "Main dreamer hidden reply",
-                    ["__RequestVerificationToken"] = mainToken
-                }));
+                "Main dreamer hidden reply",
+                mainToken);
             Assert.Equal(HttpStatusCode.Redirect, mainHiddenReply.StatusCode);
 
             // Cloud-member Admin posts and replies on both Draft and Hidden dreams.
@@ -532,22 +516,18 @@ public class CommentRequestTests
                 (hiddenDream.ID, hiddenParent.ID, "hidden")
             })
             {
-                using var adminPost = await adminClient.PostAsync(
+                using var adminPost = await PostCommentBodyAsync(
+                    adminClient,
                     $"/{slug}/comment/postcomment?dreamId={dreamId}",
-                    new FormUrlEncodedContent(new Dictionary<string, string>
-                    {
-                        ["Body"] = $"Admin {label} post",
-                        ["__RequestVerificationToken"] = adminToken
-                    }));
+                    $"Admin {label} post",
+                    adminToken);
                 Assert.Equal(HttpStatusCode.Redirect, adminPost.StatusCode);
 
-                using var adminReply = await adminClient.PostAsync(
+                using var adminReply = await PostCommentBodyAsync(
+                    adminClient,
                     $"/{slug}/comment/replytocomment?dreamId={dreamId}&parentCommentId={parentId}",
-                    new FormUrlEncodedContent(new Dictionary<string, string>
-                    {
-                        ["Body"] = $"Admin {label} reply",
-                        ["__RequestVerificationToken"] = adminToken
-                    }));
+                    $"Admin {label} reply",
+                    adminToken);
                 Assert.Equal(HttpStatusCode.Redirect, adminReply.StatusCode);
             }
 
@@ -690,6 +670,13 @@ public class CommentRequestTests
         using var deleted = await DeleteAsync(client, $"{commentPath}/delete", page, dreamId, commentId);
         Assert.Equal(HttpStatusCode.Redirect, deleted.StatusCode);
     }
+
+    private static Task<HttpResponseMessage> PostCommentBodyAsync(HttpClient client, string url, string body, string token) =>
+        client.PostAsync(url, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Body"] = body,
+            ["__RequestVerificationToken"] = token
+        }));
 
     private static Task<HttpResponseMessage> SubmitAsync(HttpClient client, string form, string body, string? token = null)
     {
