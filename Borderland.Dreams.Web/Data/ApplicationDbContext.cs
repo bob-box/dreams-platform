@@ -138,6 +138,13 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
             .HasForeignKey(fund => fund.UserID)
             .OnDelete(DeleteBehavior.SetNull);
 
+        // Prevent accidental cascade deletion of Dreamer rows when a User is deleted directly.
+        modelBuilder.Entity<Dreamer>()
+            .HasOne(dreamer => dreamer.User)
+            .WithMany()
+            .HasForeignKey(dreamer => dreamer.UserID)
+            .OnDelete(DeleteBehavior.Restrict);
+
         // Support audit history queries by Cloud/time and by the audited entity and action.
         modelBuilder.Entity<AuditLogEntry>()
             .HasIndex(x => new { x.CloudID, x.CreatedAtUtc });

@@ -22,6 +22,7 @@ public class FundedDreamsModel(ApplicationDbContext context, UserManager<User> u
         }
 
         var rawGroups = await context.Fund
+            .AsNoTracking()
             .Where(f => f.UserID == user.Id)
             .GroupBy(f => new { f.Dream.CloudID, f.Dream.Cloud.Name, f.Dream.Cloud.Slug })
             .Select(g => new

@@ -23,6 +23,7 @@ public class WalletsModel(ApplicationDbContext context, UserManager<User> userMa
         }
 
         Wallets = await _context.Wallet
+            .AsNoTracking()
             .Where(w => w.UserID == user.Id)
             .GroupBy(w => new { w.CloudID, w.Cloud.Name, w.Cloud.Slug })
             .Select(g => new WalletEntry

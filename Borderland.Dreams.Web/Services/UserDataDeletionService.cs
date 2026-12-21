@@ -23,7 +23,14 @@ public class UserDataDeletionService(
         foreach (var dream in ownedDreams)
             dream.IsDeleted = true;
 
-        if (ownedDreams.Count > 0)
+        var dreamerRows = await context.Dreamer
+            .Where(dreamer => dreamer.UserID == user.Id)
+            .ToListAsync();
+
+        if (dreamerRows.Count > 0)
+            context.Dreamer.RemoveRange(dreamerRows);
+
+        if (ownedDreams.Count > 0 || dreamerRows.Count > 0)
             await context.SaveChangesAsync();
 
         var result = await userManager.DeleteAsync(user);

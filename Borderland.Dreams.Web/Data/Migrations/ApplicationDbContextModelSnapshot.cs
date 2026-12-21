@@ -974,7 +974,7 @@ namespace Borderland.Dreams.Web.Data.Migrations
                     b.HasOne("Borderland.Dreams.Models.User", "User")
                         .WithMany()
                         .HasForeignKey("UserID")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("User");
