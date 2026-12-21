@@ -88,7 +88,7 @@ public class DreamService(
     {
         var dreams = await context.Dream
             .AsNoTracking()
-            .Where(dream => dream.Dreamers.Any(dreamer => dreamer.UserID == userId))
+            .Where(dream => !dream.Cloud.IsDeleted && dream.Dreamers.Any(dreamer => dreamer.UserID == userId))
             .OrderBy(dream => dream.CreatedAtUtc)
             .Select(dream => new
             {
