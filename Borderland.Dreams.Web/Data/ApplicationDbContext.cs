@@ -369,14 +369,12 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
                     entry.Entity,
                     dreamId,
                     GetDreamCloudID(dreamId, dreamCloudIds),
-                    ChangeTracker.Entries<Dream>()
-                        .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.Name ?? "Dream",
+                    GetTrackedDreamName(dreamId) ?? "Dream",
                     "Updated",
                     new Dictionary<string, AuditChange>
                     {
                         ["Tags"] = new AuditChange(isAdded ? null : tagName, isAdded ? tagName : null)
-                    },
-                    IsDreamTag: true));
+                    }));
                 continue;
             }
 
@@ -442,8 +440,7 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
                 group.First().CloudID,
                 group.First().EntityName,
                 group.Key.Action,
-                group.SelectMany(x => x.Changes).ToDictionary(x => x.Key, x => x.Value),
-                group.First().IsDreamTag))
+                group.SelectMany(x => x.Changes).ToDictionary(x => x.Key, x => x.Value)))
             .ToList();
     }
 
@@ -481,40 +478,12 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
 
         foreach (var pending in pendingAudit)
         {
-            if (pending.IsDreamTag)
-            {
-                var resolvedDreamId = pending.Entity is IDictionary<string, object> joinEntity
-                    && joinEntity.TryGetValue("DreamID", out var rawDreamId)
-                    && rawDreamId is int dreamId
-                    ? dreamId
-                    : pending.EntityID;
-                var trackedDream = ChangeTracker.Entries<Dream>()
-                    .FirstOrDefault(dream => dream.Entity.ID == resolvedDreamId)?.Entity;
-                var resolvedCloudId = trackedDream?.CloudID
-                    ?? (dreamCloudIds.TryGetValue(resolvedDreamId, out var cachedCloudId) ? cachedCloudId : pending.CloudID);
-                var resolvedEntityName = trackedDream?.Name ?? pending.EntityName;
-
-                AuditLog.Add(new AuditLogEntry
-                {
-                    CreatedAtUtc = _appTime.UtcNow,
-                    CloudID = resolvedCloudId,
-                    EntityType = pending.EntityType,
-                    EntityID = resolvedDreamId,
-                    EntityName = resolvedEntityName,
-                    Action = pending.Action,
-                    UserID = userId,
-                    UserName = userName,
-                    Changes = JsonSerializer.Serialize(pending.Changes)
-                });
-                continue;
-            }
-
             var (entityType, entityId, cloudId, entityName, _) = GetAuditEntityInfo(pending.Entity, dreamCloudIds);
 
             AuditLog.Add(new AuditLogEntry
             {
                 CreatedAtUtc = _appTime.UtcNow,
-                CloudID = entityType == null ? pending.CloudID : cloudId,
+                CloudID = entityType == null || cloudId == 0 ? pending.CloudID : cloudId,
                 EntityType = entityType ?? pending.EntityType,
                 EntityID = entityType == null ? pending.EntityID : entityId,
                 EntityName = entityType == null ? pending.EntityName : entityName ?? pending.EntityName,
@@ -556,6 +525,11 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
                 $"Comment on {GetDreamName(comment.DreamID)}", null),
             Expense expense => ("Expense", expense.ID, GetDreamCloudID(expense.DreamID, dreamCloudIds),
                 expense.Description, null),
+            IDictionary<string, object> joinEntity
+                when joinEntity.ContainsKey("TagsID")
+                    && joinEntity.TryGetValue("DreamID", out var rawDreamId)
+                    && rawDreamId is int dreamId
+                => ("Dream", dreamId, GetDreamCloudID(dreamId, dreamCloudIds), GetTrackedDreamName(dreamId), null),
             _ => (null, 0, 0, null, null)
         };
     }
@@ -577,13 +551,21 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     }
 
     /// <summary>
+    /// Looks up a dream's tracked name without issuing a database query.
+    /// </summary>
+    /// <param name="dreamId">The dream whose name is needed.</param>
+    /// <returns>The tracked dream name, or <see langword="null"/> when the dream is not tracked.</returns>
+    private string? GetTrackedDreamName(int dreamId) =>
+        ChangeTracker.Entries<Dream>()
+            .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.Name;
+
+    /// <summary>
     /// Gets a dream's tracked name for use in a related entity's audit label.
     /// </summary>
     /// <param name="dreamId">The dream whose name is needed.</param>
     /// <returns>The tracked dream name, or a readable ID-based label when the dream is not tracked.</returns>
     private string GetDreamName(int dreamId) =>
-        ChangeTracker.Entries<Dream>()
-            .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.Name ?? $"Dream {dreamId}";
+        GetTrackedDreamName(dreamId) ?? $"Dream {dreamId}";
 
     /// <summary>
     /// Resolves a fund's cloud through its tracked dream, preloaded dream lookup, funding round, or wallet relationship.
@@ -648,8 +630,7 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
         int CloudID,
         string EntityName,
         string Action,
-        Dictionary<string, AuditChange> Changes,
-        bool IsDreamTag = false);
+        Dictionary<string, AuditChange> Changes);
     private sealed record PendingAuditEntry(
         string EntityType,
         object Entity,
@@ -657,8 +638,7 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
         int CloudID,
         string EntityName,
         string Action,
-        Dictionary<string, AuditChange> Changes,
-        bool IsDreamTag = false);
+        Dictionary<string, AuditChange> Changes);
 
     /// <summary>
     /// Sets <c>CreatedAtUtc</c> on added entities that implement <see cref="IAutoPopulateCreatedAtOnAdd"/>
