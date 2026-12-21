@@ -37,6 +37,7 @@ public class FundingRoundService(
     public async Task<List<FundingRoundViewModel>> GetAll()
     {
         var fundingRounds = await context.FundingRound
+            .AsNoTracking()
             .Where(fr => fr.CloudID == cloudNameResolver.CloudID)
             .OrderBy(fr => fr.StartDateUtc)
             .ToListAsync();

@@ -23,6 +23,7 @@ public class TagService(
             return cachedTags;
 
         var tags = await context.Tag
+            .AsNoTracking()
             .Where(t => t.CloudID == cloudNameResolver.CloudID)
             .OrderBy(t => t.Title)
             .Select(t => mapper.ToViewModel(t))
@@ -34,8 +35,10 @@ public class TagService(
 
     public async Task<TagViewModel?> GetById(int id)
     {
-        var tag = await GetTag(id);
-        return mapper.ToViewModel(tag);
+        var tag = await context.Tag
+            .AsNoTracking()
+            .SingleOrDefaultAsync(t => t.ID == id && t.CloudID == cloudNameResolver.CloudID);
+        return tag == null ? null : mapper.ToViewModel(tag);
     }
 
     public async Task Create(TagViewModel viewModel)

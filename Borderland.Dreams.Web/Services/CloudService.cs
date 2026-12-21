@@ -120,6 +120,7 @@ public class CloudService(
     public async Task<List<CloudViewModel>> GetAll()
     {
         var clouds = await context.Cloud
+            .AsNoTracking()
             .Include(c => c.Dreams)
             .ToListAsync();
 

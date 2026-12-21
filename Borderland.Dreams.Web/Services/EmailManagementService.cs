@@ -25,7 +25,9 @@ public class EmailManagementService(
     /// </summary>
     public async Task<EmailSettingsViewModel> GetSettingsAsync()
     {
-        var settings = await context.EmailSettings.SingleOrDefaultAsync(item => item.ID == 1)
+        var settings = await context.EmailSettings
+            .AsNoTracking()
+            .SingleOrDefaultAsync(item => item.ID == 1)
             ?? new EmailSettings();
 
         return new EmailSettingsViewModel
@@ -62,6 +64,7 @@ public class EmailManagementService(
     {
         EnsureCloudContext();
         var updates = await context.Email
+            .AsNoTracking()
             .Where(update => update.CloudID == cloudNameResolver.CloudID)
             .OrderByDescending(update => update.CreatedAtUtc)
             .Take(100)
