@@ -51,6 +51,7 @@ public static class AuthenticationExtensions
 
                     options.CallbackPath = MedskapaAuthenticationDefaults.CallbackPath;
                     options.ResponseType = OpenIdConnectResponseType.Code;
+                    options.ResponseMode = OpenIdConnectResponseMode.Query;
                     options.UsePkce = true;
                     options.SaveTokens = true;
 

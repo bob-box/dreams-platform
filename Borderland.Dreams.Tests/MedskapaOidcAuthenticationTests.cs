@@ -103,6 +103,11 @@ public class MedskapaOidcAuthenticationTests
         Assert.Equal(ClientId, query["client_id"].ToString());
         Assert.Equal("https://localhost/signin-oidc", query["redirect_uri"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
+        if (query.TryGetValue("response_mode", out var responseMode))
+        {
+            Assert.Equal("query", responseMode.ToString());
+        }
+        Assert.DoesNotContain("form_post", authorizeUri.Query, StringComparison.Ordinal);
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.False(string.IsNullOrWhiteSpace(query["code_challenge"].ToString()));
         Assert.False(string.IsNullOrWhiteSpace(query["state"].ToString()));
