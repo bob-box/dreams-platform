@@ -93,6 +93,7 @@
 @section Scripts {
     <script src="~/lib/wysi/wysi.min.js"></script>
     <script src="~/js/wysi-config.js" asp-append-version="true"></script>
+    <script src="~/js/add-dreamer.js" asp-append-version="true"></script>
     @{
         await Html.RenderPartialAsync("_ValidationScriptsPartial");
     }
@@ -120,48 +121,6 @@
             input.classList.remove('d-none');
             input.focus();
         }
-
-        async function addDreamer() {
-            const email = document.getElementById("dreamer-email").value;
-            if (!email) {
-                return;
-            }
-            try {
-
-                let response = await fetch('@Url.Action("FindDreamer", "Dream")', {
-                    method: 'POST',
-                    body: JSON.stringify({ dreamID: @Model.ID, email: email }),
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/json'
-                    },
-                })
-                if (!response.ok) {
-                    const errorText = JSON.parse(await response.text());
-                    throw new Error(errorText);
-                }
-
-                const html = await response.text();
-                // Append the new dreamer row to the table
-                const tbody = document.querySelector("table.dreamers-table tbody");
-                tbody.insertAdjacentHTML('beforeend', html);
-                // Close the modal
-                const addDreamerModalEl = document.getElementById('add-dreamer-modal');
-                const addDreamerModal = bootstrap.Modal.getInstance(addDreamerModalEl);
-                addDreamerModal.hide();
-                // Clear the input field
-                document.getElementById("dreamer-email").value = '';
-            } catch (error) {
-                document.getElementById("dreamer-email-validation").innerText = error.message;
-            }
-        }
-
-        $("#add-dreamer-modal").on("shown.bs.modal", function () {
-            document.getElementById("dreamer-email").focus();
-        });
-        $("#add-dreamer-modal").on("hidden.bs.modal", function () {
-            document.getElementById("dreamer-email-validation").innerText = '';
-        });
 
         // Called from the DreamerSingle Editor Template
         async function removeDreamer(btn) {
