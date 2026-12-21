@@ -10,7 +10,7 @@ This repository is rebuilding the Dreams platform for The Borderland festival. S
 
 - Before working on an issue, copy its full description verbatim into the gitignored `plans/` directory.
 - Keep an implementation checklist in `plans/` and check off each task as you complete it.
-- Always include a test plan in `plans/`. List automated and manual checks as applicable, check off each test after it passes, and record any blocked or skipped checks.
+- Always include a test plan in `plans/`. List automated (unit/integration and E2E) and manual checks as applicable, check off each test after it passes, and record any blocked or skipped checks. When E2E tests are optional under the E2E testing policy, record the explicit justification in the test plan.
 
 ## Review legacy behavior before every new feature
 
@@ -27,14 +27,33 @@ This repository is rebuilding the Dreams platform for The Borderland festival. S
 - Use `IAppTime` for deadlines and scheduling. Preserve consistency between wallets, funding allocations, dream statuses, and funding rounds on retries or partial failures. Follow the existing Hangfire patterns for scheduled work.
 - Use EF Core through `ApplicationDbContext`. For schema changes, include the migration and model snapshot under `Borderland.Dreams.Web/Data/Migrations` and check the upgrade against existing data. Keep credentials and local database files out of source control.
 
+## E2E testing policy
+
+- **When E2E tests are required**: Add or update Playwright E2E tests in `Borderland.Dreams.E2E.Tests` for any change that adds or modifies user-facing workflows, Razor views, client-side JavaScript/AJAX behavior, MVC routes or redirects, authentication/authorization or role boundaries, multi-role interactions, Cloud isolation, or deadline/funding UI transitions.
+- **When E2E tests are optional**: Pure backend/service refactors, isolated calculation or unit-level bug fixes, documentation/config-only changes, or internal changes with no user-facing workflow impact. When skipping new E2E tests, record an explicit justification in the `plans/` test plan and still run the existing E2E suite to guard against regressions.
+- **Authoring standards**:
+  - Place E2E tests under `Borderland.Dreams.E2E.Tests/Tests/`, inherit from `E2ETestBase`, and wrap each test body in `RunTestAsync(...)` so Playwright traces and screenshots are saved to `TestResults/playwright/` on failure.
+  - Seed isolated per-test data with `E2ESeedBuilder`; control time with `Clock` (`TestClock`), outbound emails with `EmailSender` (`FakeEmailSender`), and membership lookups with `MembershipCheck` (`FakeMembershipCheckService`).
+  - Prefer accessible role/label locators and Playwright web-first assertions (`Assertions.Expect(...)`). Avoid fixed sleeps and brittle CSS/XPath selectors.
+  - Use separate browser contexts (`CreateContextAsync` / `CreatePageAsync`) for multi-role tests and assert zero console and uncaught page errors with `AssertNoBrowserErrors(page)`.
+
 ## Verify changes
 
 From the repository root with the .NET 10 SDK installed:
 
 ```sh
-dotnet build Borderland.Dreams.sln
-dotnet test Borderland.Dreams.sln
+dotnet build Borderland.Dreams.sln --configuration Release
+dotnet test Borderland.Dreams.Tests --configuration Release
+dotnet test Borderland.Dreams.E2E.Tests --configuration Release
 dotnet run --project Borderland.Dreams.Web
 ```
 
-Run the app for changes that affect a user workflow. Exercise the affected roles, Cloud boundaries, and deadline or funding transitions as applicable, using local test data. Add focused xUnit coverage in `Borderland.Dreams.Tests` when existing tests miss a regression risk introduced by the change. Report any checks you could not run.
+First-time Playwright Chromium setup (after building `Borderland.Dreams.E2E.Tests` in `Release`):
+
+```sh
+pwsh Borderland.Dreams.E2E.Tests/bin/Release/net10.0/playwright.ps1 install chromium
+```
+
+On Linux, pass `--with-deps` (`playwright.ps1 install chromium --with-deps`) to install OS dependencies. On machines without PowerShell (`pwsh`), run the bundled Playwright CLI under `Borderland.Dreams.E2E.Tests/bin/Release/net10.0/.playwright/` (`install chromium`).
+
+Run the app for changes that affect a user workflow. Exercise the affected roles, Cloud boundaries, and deadline or funding transitions as applicable, using local test data. Add focused xUnit coverage in `Borderland.Dreams.Tests` and Playwright E2E coverage in `Borderland.Dreams.E2E.Tests` per the E2E testing policy above. Report any checks you could not run.

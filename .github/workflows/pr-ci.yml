@@ -33,7 +33,7 @@ jobs:
         run: dotnet build Borderland.Dreams.sln --configuration Release --no-restore
 
       - name: Test
-        run: dotnet test Borderland.Dreams.sln --configuration Release --no-build --no-restore --logger trx --results-directory TestResults
+        run: dotnet test Borderland.Dreams.Tests/Borderland.Dreams.Tests.csproj --configuration Release --no-build --no-restore --logger trx --results-directory TestResults
 
       - name: Upload test results
         if: ${{ always() }}
@@ -41,3 +41,56 @@ jobs:
         with:
           name: test-results-${{ matrix.os }}
           path: TestResults/*.trx
+
+  e2e-tests:
+    name: PR CI / E2E tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Borderland.Dreams.sln
+
+      - name: Build E2E tests
+        run: dotnet build Borderland.Dreams.E2E.Tests/Borderland.Dreams.E2E.Tests.csproj --configuration Release --no-restore
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('Borderland.Dreams.E2E.Tests/Borderland.Dreams.E2E.Tests.csproj') }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pwsh Borderland.Dreams.E2E.Tests/bin/Release/net10.0/playwright.ps1 install chromium --with-deps
+
+      - name: Install Playwright OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pwsh Borderland.Dreams.E2E.Tests/bin/Release/net10.0/playwright.ps1 install-deps chromium
+
+      - name: Run E2E tests
+        run: dotnet test Borderland.Dreams.E2E.Tests/Borderland.Dreams.E2E.Tests.csproj --configuration Release --no-build --no-restore --logger trx --results-directory TestResults/e2e
+
+      - name: Upload E2E test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: TestResults/e2e/*.trx
+          if-no-files-found: ignore
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: TestResults/playwright/
+          if-no-files-found: ignore
