@@ -133,7 +133,7 @@ public class CommentService(ApplicationDbContext context, IMapperFacade mapper, 
         var comment = await context.Comment
             .Include(comment => comment.Dream)
             .SingleOrDefaultAsync(comment => comment.ID == commentId && comment.DreamID == dreamId);
-        if (comment == null)
+        if (comment == null || comment.Dream == null)
             return new CommentServiceResult(CommentServiceStatus.CommentNotFound);
 
         if (comment.AuthorID != authorId)

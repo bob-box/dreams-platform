@@ -47,10 +47,11 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
 
     protected override async void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // Hide soft-deleted Clouds and Dreams from normal queries; CloudInfo follows its Cloud's visibility.
+        // Hide soft-deleted Clouds and Dreams from normal queries; CloudInfo and Comment follow their parent's visibility.
         modelBuilder.Entity<Cloud>().HasQueryFilter(x => !x.IsDeleted);
-        modelBuilder.Entity<Dream>().HasQueryFilter(x => !x.IsDeleted);
+        modelBuilder.Entity<Dream>().HasQueryFilter(x => !x.IsDeleted && !x.Cloud.IsDeleted);
         modelBuilder.Entity<CloudInfo>().HasQueryFilter(x => !x.Cloud.IsDeleted);
+        modelBuilder.Entity<Comment>().HasQueryFilter(comment => !comment.Dream.IsDeleted && !comment.Dream.Cloud.IsDeleted);
 
         // Exclude Identity phone fields because the application does not use phone-number functionality.
         modelBuilder.Entity<User>()
@@ -217,7 +218,9 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     public override int SaveChanges()
     {
         ApplyCreatedAt();
-        var pendingAudit = CreatePendingAuditEntries();
+        ChangeTracker.DetectChanges();
+        var dreamCloudIds = ResolveDreamCloudIds();
+        var pendingAudit = CreatePendingAuditEntries(dreamCloudIds);
         if (pendingAudit.Count == 0)
             return base.SaveChanges();
 
@@ -227,7 +230,7 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
             : null;
 
         var result = base.SaveChanges();
-        AddAuditEntries(pendingAudit);
+        AddAuditEntries(pendingAudit, dreamCloudIds);
         result += base.SaveChanges();
         transaction?.Commit();
         return result;
@@ -246,7 +249,9 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         ApplyCreatedAt();
-        var pendingAudit = CreatePendingAuditEntries();
+        ChangeTracker.DetectChanges();
+        var dreamCloudIds = await ResolveDreamCloudIdsAsync(cancellationToken);
+        var pendingAudit = CreatePendingAuditEntries(dreamCloudIds);
         if (pendingAudit.Count == 0)
             return await base.SaveChangesAsync(cancellationToken);
 
@@ -256,11 +261,81 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
             : null;
 
         var result = await base.SaveChangesAsync(cancellationToken);
-        AddAuditEntries(pendingAudit);
+        AddAuditEntries(pendingAudit, dreamCloudIds);
         result += await base.SaveChangesAsync(cancellationToken);
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);
         return result;
+    }
+
+    private static readonly IReadOnlyDictionary<int, int> EmptyDreamCloudIds = new Dictionary<int, int>();
+
+    /// <summary>
+    /// Collects positive dream IDs referenced by tracked auditable changes whose parent dreams are not tracked.
+    /// </summary>
+    private HashSet<int> GetMissingAuditDreamIds()
+    {
+        var trackedDreamIds = ChangeTracker.Entries<Dream>()
+            .Select(entry => entry.Entity.ID)
+            .ToHashSet();
+        var missingDreamIds = new HashSet<int>();
+
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+                continue;
+
+            int dreamId;
+            if (entry.Metadata.Name == "DreamTag")
+            {
+                if (entry.Property("DreamID").CurrentValue is not int tagDreamId)
+                    continue;
+                dreamId = tagDreamId;
+            }
+            else
+            {
+                dreamId = entry.Entity switch
+                {
+                    BudgetItem item => item.DreamID,
+                    Dreamer dreamer => dreamer.DreamID,
+                    Fund fund => fund.DreamID,
+                    Comment comment => comment.DreamID,
+                    Expense expense => expense.DreamID,
+                    _ => 0
+                };
+            }
+
+            if (dreamId > 0 && !trackedDreamIds.Contains(dreamId))
+                missingDreamIds.Add(dreamId);
+        }
+
+        return missingDreamIds;
+    }
+
+    private IReadOnlyDictionary<int, int> ResolveDreamCloudIds()
+    {
+        var missingDreamIds = GetMissingAuditDreamIds();
+        if (missingDreamIds.Count == 0)
+            return EmptyDreamCloudIds;
+
+        return Dream.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(dream => missingDreamIds.Contains(dream.ID))
+            .Select(dream => new { dream.ID, dream.CloudID })
+            .ToDictionary(dream => dream.ID, dream => dream.CloudID);
+    }
+
+    private async Task<IReadOnlyDictionary<int, int>> ResolveDreamCloudIdsAsync(CancellationToken cancellationToken)
+    {
+        var missingDreamIds = GetMissingAuditDreamIds();
+        if (missingDreamIds.Count == 0)
+            return EmptyDreamCloudIds;
+
+        return await Dream.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(dream => missingDreamIds.Contains(dream.ID))
+            .Select(dream => new { dream.ID, dream.CloudID })
+            .ToDictionaryAsync(dream => dream.ID, dream => dream.CloudID, cancellationToken);
     }
 
     /// <summary>
@@ -272,9 +347,8 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     /// represented as delete or restore actions rather than ordinary updates. Unchanged updates are omitted, and
     /// multiple changes for the same entity and action are combined into one audit entry.
     /// </remarks>
-    private List<PendingAuditEntry> CreatePendingAuditEntries()
+    private List<PendingAuditEntry> CreatePendingAuditEntries(IReadOnlyDictionary<int, int> dreamCloudIds)
     {
-        ChangeTracker.DetectChanges();
         var changes = new List<PendingAuditChange>();
 
         foreach (var entry in ChangeTracker.Entries())
@@ -294,10 +368,8 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
                     "Dream",
                     entry.Entity,
                     dreamId,
-                    ChangeTracker.Entries<Dream>()
-                        .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.CloudID ?? 0,
-                    ChangeTracker.Entries<Dream>()
-                        .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.Name ?? "Dream",
+                    GetDreamCloudID(dreamId, dreamCloudIds),
+                    GetTrackedDreamName(dreamId) ?? "Dream",
                     "Updated",
                     new Dictionary<string, AuditChange>
                     {
@@ -307,7 +379,7 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
             }
 
             var entity = entry.Entity;
-            var (entityType, entityId, cloudId, entityName, prefix) = GetAuditEntityInfo(entity);
+            var (entityType, entityId, cloudId, entityName, prefix) = GetAuditEntityInfo(entity, dreamCloudIds);
 
             if (entityType == null)
                 continue;
@@ -394,7 +466,9 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     /// values are retained as fallbacks. The actor comes from the current HTTP user, with the identity ID used
     /// when no display name is available and System used when there is no user ID.
     /// </remarks>
-    private void AddAuditEntries(IReadOnlyList<PendingAuditEntry> pendingAudit)
+    private void AddAuditEntries(
+        IReadOnlyList<PendingAuditEntry> pendingAudit,
+        IReadOnlyDictionary<int, int> dreamCloudIds)
     {
         var user = _httpContextAccessor.HttpContext?.User;
         var userId = user?.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -404,12 +478,12 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
 
         foreach (var pending in pendingAudit)
         {
-            var (entityType, entityId, cloudId, entityName, _) = GetAuditEntityInfo(pending.Entity);
+            var (entityType, entityId, cloudId, entityName, _) = GetAuditEntityInfo(pending.Entity, dreamCloudIds);
 
             AuditLog.Add(new AuditLogEntry
             {
                 CreatedAtUtc = _appTime.UtcNow,
-                CloudID = entityType == null ? pending.CloudID : cloudId,
+                CloudID = entityType == null || cloudId == 0 ? pending.CloudID : cloudId,
                 EntityType = entityType ?? pending.EntityType,
                 EntityID = entityType == null ? pending.EntityID : entityId,
                 EntityName = entityType == null ? pending.EntityName : entityName ?? pending.EntityName,
@@ -425,12 +499,13 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     /// Maps a supported entity to the identifying information needed for a cloud-scoped audit row.
     /// </summary>
     /// <param name="entity">The changed entity.</param>
+    /// <param name="dreamCloudIds">Preloaded dream-to-cloud mappings for untracked dreams.</param>
     /// <returns>
     /// The audit type, entity ID, owning cloud ID, optional display name, and optional property-name prefix;
     /// an unsupported entity has a null type.
     /// </returns>
     private (string? EntityType, int EntityID, int CloudID, string? EntityName, string? Prefix)
-        GetAuditEntityInfo(object entity)
+        GetAuditEntityInfo(object entity, IReadOnlyDictionary<int, int> dreamCloudIds)
     {
         return entity switch
         {
@@ -438,43 +513,51 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
             Cloud cloud => ("Cloud", cloud.ID, cloud.ID, cloud.Name, null),
             FundingRound round => ("Funding round", round.ID, round.CloudID, null, null),
             CloudInfo info => ("Cloud", info.CloudID, info.CloudID, "Cloud info", "Info"),
-            BudgetItem item => ("Budget item", item.ID, GetDreamCloudID(item.DreamID), item.Name, null),
-            Dreamer dreamer => ("Dreamer", dreamer.ID, GetDreamCloudID(dreamer.DreamID),
+            BudgetItem item => ("Budget item", item.ID, GetDreamCloudID(item.DreamID, dreamCloudIds), item.Name, null),
+            Dreamer dreamer => ("Dreamer", dreamer.ID, GetDreamCloudID(dreamer.DreamID, dreamCloudIds),
                 GetTrackedUserName(dreamer.UserID) ?? dreamer.UserID, null),
             Wallet wallet => ("Wallet", wallet.ID, wallet.CloudID,
                 GetTrackedUserName(wallet.UserID) ?? wallet.UserID, null),
-            Fund fund => ("Fund", fund.ID, GetFundCloudID(fund),
+            Fund fund => ("Fund", fund.ID, GetFundCloudID(fund, dreamCloudIds),
                 $"Fund for {GetDreamName(fund.DreamID)}", null),
             Tag tag => ("Tag", tag.ID, tag.CloudID, tag.Title, null),
-            Comment comment => ("Comment", comment.ID, GetDreamCloudID(comment.DreamID),
+            Comment comment => ("Comment", comment.ID, GetDreamCloudID(comment.DreamID, dreamCloudIds),
                 $"Comment on {GetDreamName(comment.DreamID)}", null),
-            Expense expense => ("Expense", expense.ID, GetDreamCloudID(expense.DreamID),
+            Expense expense => ("Expense", expense.ID, GetDreamCloudID(expense.DreamID, dreamCloudIds),
                 expense.Description, null),
+            IDictionary<string, object> joinEntity
+                when joinEntity.ContainsKey("TagsID")
+                    && joinEntity.TryGetValue("DreamID", out var rawDreamId)
+                    && rawDreamId is int dreamId
+                => ("Dream", dreamId, GetDreamCloudID(dreamId, dreamCloudIds), GetTrackedDreamName(dreamId), null),
             _ => (null, 0, 0, null, null)
         };
     }
 
     /// <summary>
-    /// Resolves a dream's cloud from tracked entities or the database, including soft-deleted dreams.
+    /// Resolves a dream's cloud from tracked entities or the preloaded dream-to-cloud lookup.
     /// </summary>
     /// <param name="dreamId">The dream whose owning cloud is needed.</param>
+    /// <param name="dreamCloudIds">Preloaded dream-to-cloud mappings for untracked dreams.</param>
     /// <returns>The owning cloud ID, or zero if the dream cannot be found.</returns>
-    /// <remarks>
-    /// Looking in the change tracker first avoids an extra query; ignoring query filters lets deletion audit
-    /// entries retain their cloud association after a dream has been soft-deleted.
-    /// </remarks>
-    private int GetDreamCloudID(int dreamId)
+    private int GetDreamCloudID(int dreamId, IReadOnlyDictionary<int, int> dreamCloudIds)
     {
         var trackedDream = ChangeTracker.Entries<Dream>()
             .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity;
         if (trackedDream != null)
             return trackedDream.CloudID;
 
-        return Dream.IgnoreQueryFilters()
-            .Where(dream => dream.ID == dreamId)
-            .Select(dream => dream.CloudID)
-            .FirstOrDefault();
+        return dreamCloudIds.GetValueOrDefault(dreamId);
     }
+
+    /// <summary>
+    /// Looks up a dream's tracked name without issuing a database query.
+    /// </summary>
+    /// <param name="dreamId">The dream whose name is needed.</param>
+    /// <returns>The tracked dream name, or <see langword="null"/> when the dream is not tracked.</returns>
+    private string? GetTrackedDreamName(int dreamId) =>
+        ChangeTracker.Entries<Dream>()
+            .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.Name;
 
     /// <summary>
     /// Gets a dream's tracked name for use in a related entity's audit label.
@@ -482,17 +565,17 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
     /// <param name="dreamId">The dream whose name is needed.</param>
     /// <returns>The tracked dream name, or a readable ID-based label when the dream is not tracked.</returns>
     private string GetDreamName(int dreamId) =>
-        ChangeTracker.Entries<Dream>()
-            .FirstOrDefault(dream => dream.Entity.ID == dreamId)?.Entity.Name ?? $"Dream {dreamId}";
+        GetTrackedDreamName(dreamId) ?? $"Dream {dreamId}";
 
     /// <summary>
-    /// Resolves a fund's cloud through its tracked dream, funding round, or wallet relationship.
+    /// Resolves a fund's cloud through its tracked dream, preloaded dream lookup, funding round, or wallet relationship.
     /// </summary>
     /// <param name="fund">The fund being audited.</param>
+    /// <param name="dreamCloudIds">Preloaded dream-to-cloud mappings for untracked dreams.</param>
     /// <returns>The related cloud ID, or zero if it cannot be resolved.</returns>
-    private int GetFundCloudID(Fund fund)
+    private int GetFundCloudID(Fund fund, IReadOnlyDictionary<int, int> dreamCloudIds)
     {
-        var dreamCloudId = GetDreamCloudID(fund.DreamID);
+        var dreamCloudId = GetDreamCloudID(fund.DreamID, dreamCloudIds);
         if (dreamCloudId != 0)
             return dreamCloudId;
 

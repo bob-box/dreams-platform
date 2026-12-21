@@ -526,6 +526,48 @@ public class CommentServiceTests
         Assert.Equal(1, await database.Context.Comment.CountAsync());
     }
 
+    [Fact]
+    public async Task EditReturnsCommentNotFoundWhenDreamIsSoftDeleted()
+    {
+        await using var database = await TestDatabase.Create(isMember: true);
+        var service = CreateService(database);
+        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var commentId = posted.CommentId!.Value;
+
+        var dream = await database.Context.Dream.SingleAsync(d => d.ID == database.DreamId);
+        dream.IsDeleted = true;
+        await database.Context.SaveChangesAsync();
+        database.Context.ChangeTracker.Clear();
+
+        var result = await service.Edit(database.DreamId, commentId, database.UserId, "Updated");
+
+        Assert.Equal(CommentServiceStatus.CommentNotFound, result.Status);
+        var stored = await database.Context.Comment.IgnoreQueryFilters().SingleAsync(c => c.ID == commentId);
+        Assert.Equal("Original", stored.Body);
+        Assert.Null(stored.EditedUtc);
+    }
+
+    [Fact]
+    public async Task EditReturnsCommentNotFoundWhenCloudIsSoftDeleted()
+    {
+        await using var database = await TestDatabase.Create(isMember: true);
+        var service = CreateService(database);
+        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var commentId = posted.CommentId!.Value;
+
+        var cloud = await database.Context.Cloud.SingleAsync(c => c.ID == database.CloudId);
+        cloud.IsDeleted = true;
+        await database.Context.SaveChangesAsync();
+        database.Context.ChangeTracker.Clear();
+
+        var result = await service.Edit(database.DreamId, commentId, database.UserId, "Updated");
+
+        Assert.Equal(CommentServiceStatus.CommentNotFound, result.Status);
+        var stored = await database.Context.Comment.IgnoreQueryFilters().SingleAsync(c => c.ID == commentId);
+        Assert.Equal("Original", stored.Body);
+        Assert.Null(stored.EditedUtc);
+    }
+
     private static CommentService CreateService(TestDatabase database) =>
         new(database.Context, new MapperFacade(database.AppTime, new HtmlSanitizer()), database.AppTime);
 

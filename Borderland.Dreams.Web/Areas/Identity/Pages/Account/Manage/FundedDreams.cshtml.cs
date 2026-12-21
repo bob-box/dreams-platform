@@ -21,40 +21,39 @@ public class FundedDreamsModel(ApplicationDbContext context, UserManager<User> u
             return NotFound($"Unable to load user with ID '{userManager.GetUserId(User)}'.");
         }
 
-        var rawGroups = await context.Fund
-            .Where(f => f.UserID == user.Id)
-            .GroupBy(f => new { f.Dream.CloudID, f.Dream.Cloud.Name, f.Dream.Cloud.Slug })
-            .Select(g => new
+        var fundRows = await context.Fund
+            .AsNoTracking()
+            .Where(f => f.UserID == user.Id && !f.Dream.IsDeleted && !f.Dream.Cloud.IsDeleted)
+            .Select(f => new
             {
-                CloudId = g.Key.CloudID,
-                CloudName = g.Key.Name,
-                CloudSlug = g.Key.Slug,
-                TotalAmountFunded = g.Sum(f => f.Amount),
-                Dreams = g.Select(f => new
-                {
-                    ID = f.Dream.ID,
-                    Name = f.Dream.Name,
-                    AmountFundedByMe = f.Amount
-                }).ToList()
+                f.Dream.CloudID,
+                CloudName = f.Dream.Cloud.Name,
+                CloudSlug = f.Dream.Cloud.Slug,
+                DreamId = f.Dream.ID,
+                DreamName = f.Dream.Name,
+                f.Amount
             })
-            .ToListAsync(); // <-- EF Core executes SQL here, everything above is translated to SQL
+            .ToListAsync();
 
-        // Map to model classes in memory
-        Clouds = rawGroups.Select(g => new CloudFundingGroup
-        {
-            CloudId = g.CloudId,
-            CloudName = g.CloudName,
-            CloudSlug = g.CloudSlug,
-            TotalAmountFunded = g.TotalAmountFunded,
-            Dreams = g.Dreams
-                .DistinctBy(d => d.ID)
-                .Select(d => new FundedDreamEntry
-                {
-                    ID = d.ID,
-                    Name = d.Name,
-                    AmountFundedByMe = d.AmountFundedByMe
-                }).ToList()
-        }).ToList();
+        Clouds = fundRows
+            .GroupBy(f => new { f.CloudID, f.CloudName, f.CloudSlug })
+            .Select(cloudGroup => new CloudFundingGroup
+            {
+                CloudId = cloudGroup.Key.CloudID,
+                CloudName = cloudGroup.Key.CloudName,
+                CloudSlug = cloudGroup.Key.CloudSlug,
+                TotalAmountFunded = cloudGroup.Sum(f => f.Amount),
+                Dreams = cloudGroup
+                    .GroupBy(f => new { f.DreamId, f.DreamName })
+                    .Select(dreamGroup => new FundedDreamEntry
+                    {
+                        ID = dreamGroup.Key.DreamId,
+                        Name = dreamGroup.Key.DreamName,
+                        AmountFundedByMe = dreamGroup.Sum(f => f.Amount)
+                    })
+                    .ToList()
+            })
+            .ToList();
 
         return Page();
     }
