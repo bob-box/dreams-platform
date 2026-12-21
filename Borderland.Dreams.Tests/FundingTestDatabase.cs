@@ -111,6 +111,8 @@ internal sealed class FundingTestDatabase : IAsyncDisposable
 
     private sealed class UnusedEmailSender : IEmailSenderService
     {
+        public bool CanSendEmail() => false;
+
         public Task SendEmailAsync(string to, string subject, string htmlBody, string? tag = null) =>
             throw new InvalidOperationException("Unexpected email during a funding test.");
 

@@ -297,6 +297,248 @@ public class CommentRequestTests
         }
     }
 
+    [Fact]
+    public async Task PostAndReplyRejectNonDreamerMemberOnDraftAndHiddenDreams()
+    {
+        var directory = Directory.CreateTempSubdirectory("dreams-comment-requests-");
+        try
+        {
+            await using var factory = new WebApplicationFactory<CommentController>();
+            await using var app = WithIsolatedStorage(factory, directory);
+            await using var scope = app.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            await db.Database.EnsureCreatedAsync();
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
+
+            var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
+            var draftOutsider = await CreateCommentTestUserAsync(users, Constants.MemberRole, "draft-outsider@dreams.com", "Draft Outsider");
+            var hiddenOutsider = await CreateCommentTestUserAsync(users, Constants.MemberRole, "hidden-outsider@dreams.com", "Hidden Outsider");
+            var activeDream = await db.Dream.Include(d => d.Cloud).SingleAsync();
+            Assert.True((await users.AddClaimAsync(draftOutsider, new Claim(Constants.JOINED_CLOUD_CLAIM, activeDream.CloudID.ToString()))).Succeeded);
+            Assert.True((await users.AddClaimAsync(hiddenOutsider, new Claim(Constants.JOINED_CLOUD_CLAIM, activeDream.CloudID.ToString()))).Succeeded);
+
+            var draftDream = new Dream
+            {
+                CloudID = activeDream.CloudID,
+                Name = "Private Draft Dream",
+                Status = DreamStatus.Draft,
+                Dreamers = [new Dreamer { UserID = member.Id, IsMainDreamer = true }]
+            };
+            var hiddenDream = new Dream
+            {
+                CloudID = activeDream.CloudID,
+                Name = "Private Hidden Dream",
+                Status = DreamStatus.Hidden,
+                Dreamers = [new Dreamer { UserID = member.Id, IsMainDreamer = true }]
+            };
+            var draftComment = new Comment { Dream = draftDream, AuthorID = member.Id, Body = "Draft seed comment" };
+            var hiddenComment = new Comment { Dream = hiddenDream, AuthorID = member.Id, Body = "Hidden seed comment" };
+            db.AddRange(draftDream, hiddenDream, draftComment, hiddenComment);
+            await db.SaveChangesAsync();
+
+            foreach (var (email, dreamId, parentId) in new[]
+            {
+                (draftOutsider.Email!, draftDream.ID, draftComment.ID),
+                (hiddenOutsider.Email!, hiddenDream.ID, hiddenComment.ID)
+            })
+            {
+                using var outsiderClient = await LogInAsync(app, email);
+                var token = AntiforgeryToken(await outsiderClient.GetStringAsync($"/{activeDream.Cloud.Slug}/dream/details/{activeDream.ID}"));
+
+                using var postResp = await PostCommentBodyAsync(
+                    outsiderClient,
+                    $"/{activeDream.Cloud.Slug}/comment/postcomment?dreamId={dreamId}",
+                    "Unauthorized IDOR post",
+                    token);
+                Assert.Equal(HttpStatusCode.Redirect, postResp.StatusCode);
+                Assert.True(postResp.Headers.Location?.IsAbsoluteUri == true, $"Expected AccessDenied redirect, got '{postResp.Headers.Location}'.");
+                Assert.Equal("/Identity/Account/AccessDenied", postResp.Headers.Location!.AbsolutePath, ignoreCase: true);
+
+                using var replyResp = await PostCommentBodyAsync(
+                    outsiderClient,
+                    $"/{activeDream.Cloud.Slug}/comment/replytocomment?dreamId={dreamId}&parentCommentId={parentId}",
+                    "Unauthorized IDOR reply",
+                    token);
+                Assert.Equal(HttpStatusCode.Redirect, replyResp.StatusCode);
+                Assert.True(replyResp.Headers.Location?.IsAbsoluteUri == true, $"Expected AccessDenied redirect, got '{replyResp.Headers.Location}'.");
+                Assert.Equal("/Identity/Account/AccessDenied", replyResp.Headers.Location!.AbsolutePath, ignoreCase: true);
+            }
+
+            Assert.Equal(2, await db.Comment.CountAsync());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PostAndReplyRejectCrossCloudDreamId()
+    {
+        var directory = Directory.CreateTempSubdirectory("dreams-comment-requests-");
+        try
+        {
+            await using var factory = new WebApplicationFactory<CommentController>();
+            await using var app = WithIsolatedStorage(factory, directory);
+            await using var scope = app.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            await db.Database.EnsureCreatedAsync();
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
+
+            var member = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
+            var activeDream = await db.Dream.Include(d => d.Cloud).SingleAsync();
+            var otherCloud = new Cloud { Name = "Other Cloud", Slug = "other-cloud" };
+            var existingComment = new Comment { DreamID = activeDream.ID, AuthorID = member.Id, Body = "Seed comment" };
+            db.Cloud.Add(otherCloud);
+            db.Comment.Add(existingComment);
+            await db.SaveChangesAsync();
+            Assert.True((await users.AddClaimAsync(member, new Claim(Constants.JOINED_CLOUD_CLAIM, otherCloud.ID.ToString()))).Succeeded);
+
+            using var memberClient = await LogInAsync(app, member.Email!);
+            var token = AntiforgeryToken(await memberClient.GetStringAsync($"/{activeDream.Cloud.Slug}/dream/details/{activeDream.ID}"));
+
+            using var crossCloudPost = await PostCommentBodyAsync(
+                memberClient,
+                $"/{otherCloud.Slug}/comment/postcomment?dreamId={activeDream.ID}",
+                "Cross-cloud post",
+                token);
+            Assert.Equal(HttpStatusCode.NotFound, crossCloudPost.StatusCode);
+
+            using var crossCloudReply = await PostCommentBodyAsync(
+                memberClient,
+                $"/{otherCloud.Slug}/comment/replytocomment?dreamId={activeDream.ID}&parentCommentId={existingComment.ID}",
+                "Cross-cloud reply",
+                token);
+            Assert.Equal(HttpStatusCode.NotFound, crossCloudReply.StatusCode);
+
+            Assert.Equal(1, await db.Comment.CountAsync());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PostAndReplyAllowMainDreamerCoDreamerAndMemberAdminOnDraftAndHiddenDreams()
+    {
+        var directory = Directory.CreateTempSubdirectory("dreams-comment-requests-");
+        try
+        {
+            await using var factory = new WebApplicationFactory<CommentController>();
+            await using var app = WithIsolatedStorage(factory, directory);
+            await using var scope = app.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            await db.Database.EnsureCreatedAsync();
+            await SeedCommentTestDataAsync(scope.ServiceProvider);
+
+            var admin = await db.Users.SingleAsync(user => user.Email == "admin@dreams.com");
+            var mainDreamer = await db.Users.SingleAsync(user => user.Email == "user@dreams.com");
+            var coDreamer = await CreateCommentTestUserAsync(users, Constants.MemberRole, "codreamer@dreams.com", "Co-dreamer");
+            var activeDream = await db.Dream.Include(d => d.Cloud).SingleAsync();
+            Assert.True((await users.AddClaimAsync(coDreamer, new Claim(Constants.JOINED_CLOUD_CLAIM, activeDream.CloudID.ToString()))).Succeeded);
+
+            var draftDream = new Dream
+            {
+                CloudID = activeDream.CloudID,
+                Name = "Draft Dream",
+                Status = DreamStatus.Draft,
+                Dreamers =
+                [
+                    new Dreamer { UserID = mainDreamer.Id, IsMainDreamer = true },
+                    new Dreamer { UserID = coDreamer.Id, IsMainDreamer = false }
+                ]
+            };
+            var hiddenDream = new Dream
+            {
+                CloudID = activeDream.CloudID,
+                Name = "Hidden Dream",
+                Status = DreamStatus.Hidden,
+                Dreamers =
+                [
+                    new Dreamer { UserID = mainDreamer.Id, IsMainDreamer = true },
+                    new Dreamer { UserID = coDreamer.Id, IsMainDreamer = false }
+                ]
+            };
+            db.Dream.AddRange(draftDream, hiddenDream);
+            await db.SaveChangesAsync();
+
+            var slug = activeDream.Cloud.Slug;
+            using var mainClient = await LogInAsync(app, mainDreamer.Email!);
+            using var coClient = await LogInAsync(app, coDreamer.Email!);
+            using var adminClient = await LogInAsync(app, admin.Email!);
+
+            var mainToken = AntiforgeryToken(await mainClient.GetStringAsync($"/{slug}/dream/details/{draftDream.ID}"));
+            var coToken = AntiforgeryToken(await coClient.GetStringAsync($"/{slug}/dream/details/{hiddenDream.ID}"));
+            var adminToken = AntiforgeryToken(await adminClient.GetStringAsync($"/{slug}/dream/details/{draftDream.ID}"));
+
+            // Main dreamer posts on Draft; Co-dreamer posts on Hidden.
+            using var mainDraftPost = await PostCommentBodyAsync(
+                mainClient,
+                $"/{slug}/comment/postcomment?dreamId={draftDream.ID}",
+                "Main dreamer draft post",
+                mainToken);
+            Assert.Equal(HttpStatusCode.Redirect, mainDraftPost.StatusCode);
+            var draftParent = await db.Comment.SingleAsync(c => c.Body == "Main dreamer draft post");
+            Assert.Equal($"/{slug}/dream/details/{draftDream.ID}#comment-{draftParent.ID}", mainDraftPost.Headers.Location?.OriginalString);
+
+            using var coHiddenPost = await PostCommentBodyAsync(
+                coClient,
+                $"/{slug}/comment/postcomment?dreamId={hiddenDream.ID}",
+                "Co-dreamer hidden post",
+                coToken);
+            Assert.Equal(HttpStatusCode.Redirect, coHiddenPost.StatusCode);
+            var hiddenParent = await db.Comment.SingleAsync(c => c.Body == "Co-dreamer hidden post");
+            Assert.Equal($"/{slug}/dream/details/{hiddenDream.ID}#comment-{hiddenParent.ID}", coHiddenPost.Headers.Location?.OriginalString);
+
+            // Co-dreamer replies on Draft; Main dreamer replies on Hidden.
+            using var coDraftReply = await PostCommentBodyAsync(
+                coClient,
+                $"/{slug}/comment/replytocomment?dreamId={draftDream.ID}&parentCommentId={draftParent.ID}",
+                "Co-dreamer draft reply",
+                coToken);
+            Assert.Equal(HttpStatusCode.Redirect, coDraftReply.StatusCode);
+
+            using var mainHiddenReply = await PostCommentBodyAsync(
+                mainClient,
+                $"/{slug}/comment/replytocomment?dreamId={hiddenDream.ID}&parentCommentId={hiddenParent.ID}",
+                "Main dreamer hidden reply",
+                mainToken);
+            Assert.Equal(HttpStatusCode.Redirect, mainHiddenReply.StatusCode);
+
+            // Cloud-member Admin posts and replies on both Draft and Hidden dreams.
+            foreach (var (dreamId, parentId, label) in new[]
+            {
+                (draftDream.ID, draftParent.ID, "draft"),
+                (hiddenDream.ID, hiddenParent.ID, "hidden")
+            })
+            {
+                using var adminPost = await PostCommentBodyAsync(
+                    adminClient,
+                    $"/{slug}/comment/postcomment?dreamId={dreamId}",
+                    $"Admin {label} post",
+                    adminToken);
+                Assert.Equal(HttpStatusCode.Redirect, adminPost.StatusCode);
+
+                using var adminReply = await PostCommentBodyAsync(
+                    adminClient,
+                    $"/{slug}/comment/replytocomment?dreamId={dreamId}&parentCommentId={parentId}",
+                    $"Admin {label} reply",
+                    adminToken);
+                Assert.Equal(HttpStatusCode.Redirect, adminReply.StatusCode);
+            }
+
+            Assert.Equal(8, await db.Comment.CountAsync());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task SeedCommentTestDataAsync(IServiceProvider services)
     {
         var db = services.GetRequiredService<ApplicationDbContext>();
@@ -428,6 +670,13 @@ public class CommentRequestTests
         using var deleted = await DeleteAsync(client, $"{commentPath}/delete", page, dreamId, commentId);
         Assert.Equal(HttpStatusCode.Redirect, deleted.StatusCode);
     }
+
+    private static Task<HttpResponseMessage> PostCommentBodyAsync(HttpClient client, string url, string body, string token) =>
+        client.PostAsync(url, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Body"] = body,
+            ["__RequestVerificationToken"] = token
+        }));
 
     private static Task<HttpResponseMessage> SubmitAsync(HttpClient client, string form, string body, string? token = null)
     {

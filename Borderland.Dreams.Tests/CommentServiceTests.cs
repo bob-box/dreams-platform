@@ -1,17 +1,22 @@
+using System.Data.Common;
+using System.Security.Claims;
 using Borderland.Dreams.Authorization;
+using Borderland.Dreams.Authorization.Dream;
 using Borderland.Dreams.Data;
+using Borderland.Dreams.Enums;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Mappers;
+using Borderland.Dreams.Middleware;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.Services;
 using Ganss.Xss;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Data.Sqlite;
-using System.Data.Common;
 
 namespace Borderland.Dreams.Tests;
 
@@ -23,7 +28,7 @@ public class CommentServiceTests
         await using var database = await TestDatabase.Create(isMember: false);
         var service = CreateService(database);
 
-        var result = await service.Post(database.DreamId, database.UserId, "A thought");
+        var result = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "A thought");
 
         Assert.Equal(CommentServiceStatus.NotMember, result.Status);
         Assert.Empty(await database.Context.Comment.ToListAsync());
@@ -34,17 +39,20 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var topLevel = await service.Post(database.DreamId, database.UserId, "Top level");
+        var user = CreatePrincipal(database.UserId);
+        var topLevel = await service.Post(database.DreamId, database.UserId, user, "Top level");
         var firstReply = await service.Reply(
             database.DreamId,
             topLevel.CommentId!.Value,
             database.UserId,
+            user,
             "First reply");
 
         var secondReply = await service.Reply(
             database.DreamId,
             firstReply.CommentId!.Value,
             database.UserId,
+            user,
             "Reply to reply");
         var comments = await database.Context.Comment
             .OrderBy(comment => comment.ID)
@@ -64,20 +72,21 @@ public class CommentServiceTests
         var otherDream = new Dream
         {
             Name = "Other dream",
-            CloudID = await database.Context.Dream
-                .Where(dream => dream.ID == database.DreamId)
-                .Select(dream => dream.CloudID)
-                .SingleAsync()
+            Status = DreamStatus.Active,
+            CloudID = database.CloudId,
+            Dreamers = [new Dreamer { UserID = database.DreamerId, IsMainDreamer = true }]
         };
         database.Context.Dream.Add(otherDream);
         await database.Context.SaveChangesAsync();
 
         var service = CreateService(database);
-        var parent = await service.Post(database.DreamId, database.UserId, "Parent");
+        var user = CreatePrincipal(database.UserId);
+        var parent = await service.Post(database.DreamId, database.UserId, user, "Parent");
         var result = await service.Reply(
             otherDream.ID,
             parent.CommentId!.Value,
             database.UserId,
+            user,
             "Invalid reply");
 
         Assert.Equal(CommentServiceStatus.InvalidParent, result.Status);
@@ -103,6 +112,7 @@ public class CommentServiceTests
             database.DreamId,
             parent.ID,
             database.UserId,
+            CreatePrincipal(database.UserId),
             "Reply");
 
         Assert.Equal(CommentServiceStatus.NotMember, result.Status);
@@ -118,7 +128,7 @@ public class CommentServiceTests
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
 
-        var result = await service.Post(database.DreamId, database.UserId, body);
+        var result = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), body);
 
         Assert.Equal(CommentServiceStatus.InvalidBody, result.Status);
         Assert.Empty(await database.Context.Comment.ToListAsync());
@@ -130,7 +140,7 @@ public class CommentServiceTests
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
 
-        var result = await service.Post(database.DreamId, database.UserId, new string('x', 1001));
+        var result = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), new string('x', 1001));
 
         Assert.Equal(CommentServiceStatus.InvalidBody, result.Status);
         Assert.Empty(await database.Context.Comment.ToListAsync());
@@ -142,7 +152,7 @@ public class CommentServiceTests
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
 
-        var result = await service.Post(database.DreamId, database.UserId, "  A thought  ");
+        var result = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "  A thought  ");
         var comment = await database.Context.Comment.SingleAsync();
 
         Assert.Equal(CommentServiceStatus.Success, result.Status);
@@ -158,7 +168,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
         database.AppTime.Advance(TimeSpan.FromMinutes(1));
 
         var result = await service.Edit(
@@ -180,11 +190,13 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var parent = await service.Post(database.DreamId, database.UserId, "Parent");
+        var user = CreatePrincipal(database.UserId);
+        var parent = await service.Post(database.DreamId, database.UserId, user, "Parent");
         var reply = await service.Reply(
             database.DreamId,
             parent.CommentId!.Value,
             database.UserId,
+            user,
             "Original reply");
 
         var result = await service.Edit(
@@ -205,7 +217,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
         var otherUserId = await database.AddUserAsync("other-member-id", "Other member", isMember: true);
 
         var result = await service.Edit(
@@ -225,7 +237,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
         var membershipClaim = await database.Context.UserClaims.SingleAsync(claim =>
             claim.UserId == database.UserId &&
             claim.ClaimType == Constants.JOINED_CLOUD_CLAIM);
@@ -252,7 +264,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
 
         var result = await service.Edit(
             database.DreamId,
@@ -272,7 +284,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
 
         var result = await service.Edit(
             database.DreamId,
@@ -292,7 +304,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Private text");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Private text");
         var commentId = posted.CommentId!.Value;
         var deletedAt = database.AppTime.UtcNow;
 
@@ -323,9 +335,10 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var parent = await service.Post(database.DreamId, database.UserId, "Parent");
+        var user = CreatePrincipal(database.UserId);
+        var parent = await service.Post(database.DreamId, database.UserId, user, "Parent");
         var target = deleteReply
-            ? await service.Reply(database.DreamId, parent.CommentId!.Value, database.UserId, "Reply")
+            ? await service.Reply(database.DreamId, parent.CommentId!.Value, database.UserId, user, "Reply")
             : parent;
         var commentId = target.CommentId!.Value;
         var adminId = await database.AddUserAsync("admin-id", "Admin", isMember: false);
@@ -358,8 +371,9 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Parent");
-        var reply = await service.Reply(database.DreamId, posted.CommentId!.Value, database.UserId, "Reply");
+        var user = CreatePrincipal(database.UserId);
+        var posted = await service.Post(database.DreamId, database.UserId, user, "Parent");
+        var reply = await service.Reply(database.DreamId, posted.CommentId!.Value, database.UserId, user, "Reply");
         database.Context.UserClaims.Remove(await database.Context.UserClaims.SingleAsync());
         await database.Context.SaveChangesAsync();
 
@@ -375,7 +389,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
         var otherUser = await database.AddUserAsync("other-id", "Other", isMember: true);
         var commentId = posted.CommentId!.Value;
 
@@ -398,12 +412,13 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Parent");
+        var user = CreatePrincipal(database.UserId);
+        var posted = await service.Post(database.DreamId, database.UserId, user, "Parent");
         var commentId = posted.CommentId!.Value;
         var replyAuthor = await database.AddUserAsync("reply-author", "Reply author", isMember: true);
-        var reply = await service.Reply(database.DreamId, commentId, replyAuthor, "Visible reply");
+        var reply = await service.Reply(database.DreamId, commentId, replyAuthor, CreatePrincipal(replyAuthor), "Visible reply");
         var replyId = reply.CommentId!.Value;
-        var deletedReply = await service.Reply(database.DreamId, commentId, database.UserId, "Hidden reply");
+        var deletedReply = await service.Reply(database.DreamId, commentId, database.UserId, user, "Hidden reply");
         await service.Delete(database.CloudId, database.DreamId, deletedReply.CommentId!.Value, database.UserId, isAdmin: false);
         await service.Delete(database.CloudId, database.DreamId, commentId, database.UserId, isAdmin: false);
 
@@ -416,8 +431,8 @@ public class CommentServiceTests
         Assert.False(visibleReply.IsReplyAllowed);
 
         var edit = await service.Edit(database.DreamId, commentId, database.UserId, "Restore");
-        var replyToDeleted = await service.Reply(database.DreamId, commentId, database.UserId, "New reply");
-        var replyThroughChild = await service.Reply(database.DreamId, replyId, database.UserId, "New reply");
+        var replyToDeleted = await service.Reply(database.DreamId, commentId, database.UserId, user, "New reply");
+        var replyThroughChild = await service.Reply(database.DreamId, replyId, database.UserId, user, "New reply");
         Assert.Equal(CommentServiceStatus.CommentDeleted, edit.Status);
         Assert.Equal(CommentServiceStatus.CommentDeleted, replyToDeleted.Status);
         Assert.Equal(CommentServiceStatus.CommentDeleted, replyThroughChild.Status);
@@ -432,16 +447,17 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var parent = await service.Post(database.DreamId, database.UserId, "Parent");
+        var user = CreatePrincipal(database.UserId);
+        var parent = await service.Post(database.DreamId, database.UserId, user, "Parent");
         var parentId = parent.CommentId!.Value;
-        var reply = await service.Reply(database.DreamId, parentId, database.UserId, "Reply to delete");
+        var reply = await service.Reply(database.DreamId, parentId, database.UserId, user, "Reply to delete");
         var replyId = reply.CommentId!.Value;
         Assert.Equal(CommentServiceStatus.Success,
             (await service.Delete(database.CloudId, database.DreamId, replyId, database.UserId, isAdmin: false)).Status);
 
         var edit = await service.Edit(database.DreamId, replyId, database.UserId, "Restore");
-        var replyToDeleted = await service.Reply(database.DreamId, replyId, database.UserId, "Invalid reply");
-        var replyToParent = await service.Reply(database.DreamId, parentId, database.UserId, "New reply");
+        var replyToDeleted = await service.Reply(database.DreamId, replyId, database.UserId, user, "Invalid reply");
+        var replyToParent = await service.Reply(database.DreamId, parentId, database.UserId, user, "New reply");
 
         Assert.Equal(CommentServiceStatus.CommentDeleted, edit.Status);
         Assert.Equal(CommentServiceStatus.CommentDeleted, replyToDeleted.Status);
@@ -458,7 +474,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var posted = await service.Post(database.DreamId, database.UserId, "Original");
+        var posted = await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "Original");
         var commentId = posted.CommentId!.Value;
         var otherUser = await database.AddUserAsync("other-id", "Other", isMember: true);
         Assert.Equal(CommentServiceStatus.Success,
@@ -476,7 +492,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        await service.Post(database.DreamId, database.UserId, "A thought");
+        await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "A thought");
         database.QueryCounter.Reset();
 
         var comments = await service.GetForDream(database.DreamId);
@@ -490,15 +506,16 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        var firstTopLevel = await service.Post(database.DreamId, database.UserId, "First top-level");
+        var user = CreatePrincipal(database.UserId);
+        var firstTopLevel = await service.Post(database.DreamId, database.UserId, user, "First top-level");
         database.AppTime.Advance(TimeSpan.FromMinutes(1));
-        var secondTopLevel = await service.Post(database.DreamId, database.UserId, "Second top-level");
+        var secondTopLevel = await service.Post(database.DreamId, database.UserId, user, "Second top-level");
         database.AppTime.Advance(TimeSpan.FromMinutes(1));
-        await service.Reply(database.DreamId, firstTopLevel.CommentId!.Value, database.UserId, "First reply");
+        await service.Reply(database.DreamId, firstTopLevel.CommentId!.Value, database.UserId, user, "First reply");
         database.AppTime.Advance(TimeSpan.FromMinutes(1));
-        await service.Reply(database.DreamId, secondTopLevel.CommentId!.Value, database.UserId, "Other parent reply");
+        await service.Reply(database.DreamId, secondTopLevel.CommentId!.Value, database.UserId, user, "Other parent reply");
         database.AppTime.Advance(TimeSpan.FromMinutes(1));
-        await service.Reply(database.DreamId, firstTopLevel.CommentId.Value, database.UserId, "Second reply");
+        await service.Reply(database.DreamId, firstTopLevel.CommentId.Value, database.UserId, user, "Second reply");
         database.QueryCounter.Reset();
 
         var comments = await service.GetForDream(database.DreamId);
@@ -514,7 +531,7 @@ public class CommentServiceTests
     {
         await using var database = await TestDatabase.Create(isMember: true);
         var service = CreateService(database);
-        await service.Post(database.DreamId, database.UserId, "A thought");
+        await service.Post(database.DreamId, database.UserId, CreatePrincipal(database.UserId), "A thought");
 
         var author = await database.Context.Users.SingleAsync(user => user.Id == database.UserId);
         database.Context.Users.Remove(author);
@@ -526,36 +543,206 @@ public class CommentServiceTests
         Assert.Equal(1, await database.Context.Comment.CountAsync());
     }
 
-    private static CommentService CreateService(TestDatabase database) =>
-        new(database.Context, new MapperFacade(database.AppTime, new HtmlSanitizer()), database.AppTime);
+    [Theory]
+    [InlineData(DreamStatus.Draft)]
+    [InlineData(DreamStatus.Hidden)]
+    public async Task PostAndReplyRejectNonDreamerMemberOnPrivateDreams(DreamStatus status)
+    {
+        await using var database = await TestDatabase.Create(isMember: true);
+        var privateDream = new Dream
+        {
+            Name = $"{status} dream",
+            Status = status,
+            CloudID = database.CloudId,
+            Dreamers = [new Dreamer { UserID = database.DreamerId, IsMainDreamer = true }]
+        };
+        var seedComment = new Comment
+        {
+            Dream = privateDream,
+            AuthorID = database.DreamerId,
+            Body = "Seed",
+            CreatedAtUtc = database.AppTime.UtcNow
+        };
+        database.Context.AddRange(privateDream, seedComment);
+        await database.Context.SaveChangesAsync();
+
+        var service = CreateService(database);
+        var nonDreamer = CreatePrincipal(database.UserId);
+
+        var postResult = await service.Post(privateDream.ID, database.UserId, nonDreamer, "Unauthorized post");
+        var replyResult = await service.Reply(privateDream.ID, seedComment.ID, database.UserId, nonDreamer, "Unauthorized reply");
+        var invalidBodyProbe = await service.Post(privateDream.ID, database.UserId, nonDreamer, "");
+        var invalidParentProbe = await service.Reply(privateDream.ID, 999999, database.UserId, nonDreamer, "Probe");
+
+        Assert.Equal(CommentServiceStatus.NotAllowed, postResult.Status);
+        Assert.Equal(CommentServiceStatus.NotAllowed, replyResult.Status);
+        Assert.Equal(CommentServiceStatus.NotAllowed, invalidBodyProbe.Status);
+        Assert.Equal(CommentServiceStatus.NotAllowed, invalidParentProbe.Status);
+        Assert.Equal(1, await database.Context.Comment.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(9999)]
+    public async Task PostAndReplyRejectMismatchedOrUnresolvedCloudId(int resolverCloudId)
+    {
+        await using var database = await TestDatabase.Create(isMember: true);
+        var seedComment = new Comment
+        {
+            DreamID = database.DreamId,
+            AuthorID = database.DreamerId,
+            Body = "Seed",
+            CreatedAtUtc = database.AppTime.UtcNow
+        };
+        database.Context.Comment.Add(seedComment);
+        await database.Context.SaveChangesAsync();
+
+        var service = CreateService(database, cloudIdOverride: resolverCloudId);
+        var user = CreatePrincipal(database.UserId);
+
+        var postResult = await service.Post(database.DreamId, database.UserId, user, "Wrong cloud post");
+        var replyResult = await service.Reply(database.DreamId, seedComment.ID, database.UserId, user, "Wrong cloud reply");
+
+        Assert.Equal(CommentServiceStatus.DreamNotFound, postResult.Status);
+        Assert.Equal(CommentServiceStatus.DreamNotFound, replyResult.Status);
+        Assert.Equal(1, await database.Context.Comment.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(DreamStatus.Draft)]
+    [InlineData(DreamStatus.Hidden)]
+    public async Task PostAndReplyAllowMainDreamerCoDreamerAndMemberAdminOnPrivateDreams(DreamStatus status)
+    {
+        await using var database = await TestDatabase.Create(isMember: true);
+        var mainDreamerId = await database.AddUserAsync("main-dreamer-id", "Main Dreamer", isMember: true);
+        var coDreamerId = await database.AddUserAsync("co-dreamer-id", "Co-dreamer", isMember: true);
+        var adminId = await database.AddUserAsync("admin-member-id", "Admin Member", isMember: true);
+
+        var privateDream = new Dream
+        {
+            Name = $"{status} dream",
+            Status = status,
+            CloudID = database.CloudId,
+            Dreamers =
+            [
+                new Dreamer { UserID = mainDreamerId, IsMainDreamer = true },
+                new Dreamer { UserID = coDreamerId, IsMainDreamer = false }
+            ]
+        };
+        database.Context.Dream.Add(privateDream);
+        await database.Context.SaveChangesAsync();
+
+        var service = CreateService(database);
+        var mainPrincipal = CreatePrincipal(mainDreamerId);
+        var coPrincipal = CreatePrincipal(coDreamerId);
+        var adminPrincipal = CreatePrincipal(adminId, Constants.AdminRole);
+
+        var mainPost = await service.Post(privateDream.ID, mainDreamerId, mainPrincipal, "Main post");
+        Assert.Equal(CommentServiceStatus.Success, mainPost.Status);
+        var mainReply = await service.Reply(privateDream.ID, mainPost.CommentId!.Value, mainDreamerId, mainPrincipal, "Main reply");
+        Assert.Equal(CommentServiceStatus.Success, mainReply.Status);
+
+        var coPost = await service.Post(privateDream.ID, coDreamerId, coPrincipal, "Co post");
+        Assert.Equal(CommentServiceStatus.Success, coPost.Status);
+        var coReply = await service.Reply(privateDream.ID, mainPost.CommentId.Value, coDreamerId, coPrincipal, "Co reply");
+        Assert.Equal(CommentServiceStatus.Success, coReply.Status);
+
+        var adminPost = await service.Post(privateDream.ID, adminId, adminPrincipal, "Admin post");
+        Assert.Equal(CommentServiceStatus.Success, adminPost.Status);
+        var adminReply = await service.Reply(privateDream.ID, mainPost.CommentId.Value, adminId, adminPrincipal, "Admin reply");
+        Assert.Equal(CommentServiceStatus.Success, adminReply.Status);
+
+        Assert.Equal(6, await database.Context.Comment.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(DreamStatus.Draft)]
+    [InlineData(DreamStatus.Hidden)]
+    [InlineData(DreamStatus.Active)]
+    public async Task PostAndReplyRejectNonMemberAdminOnAnyDreamStatus(DreamStatus status)
+    {
+        await using var database = await TestDatabase.Create(isMember: true);
+        var nonMemberAdminId = await database.AddUserAsync("non-member-admin-id", "Non-member Admin", isMember: false);
+        var dream = new Dream
+        {
+            Name = $"{status} dream",
+            Status = status,
+            CloudID = database.CloudId,
+            Dreamers = [new Dreamer { UserID = database.DreamerId, IsMainDreamer = true }]
+        };
+        var seedComment = new Comment
+        {
+            Dream = dream,
+            AuthorID = database.DreamerId,
+            Body = "Seed",
+            CreatedAtUtc = database.AppTime.UtcNow
+        };
+        database.Context.AddRange(dream, seedComment);
+        await database.Context.SaveChangesAsync();
+
+        var service = CreateService(database);
+        var adminPrincipal = CreatePrincipal(nonMemberAdminId, Constants.AdminRole);
+
+        var postResult = await service.Post(dream.ID, nonMemberAdminId, adminPrincipal, "Admin post");
+        var replyResult = await service.Reply(dream.ID, seedComment.ID, nonMemberAdminId, adminPrincipal, "Admin reply");
+
+        Assert.Equal(CommentServiceStatus.NotMember, postResult.Status);
+        Assert.Equal(CommentServiceStatus.NotMember, replyResult.Status);
+        Assert.Equal(1, await database.Context.Comment.CountAsync());
+    }
+
+    private static CommentService CreateService(TestDatabase database, int? cloudIdOverride = null) =>
+        new(
+            database.Context,
+            new MapperFacade(database.AppTime, new HtmlSanitizer()),
+            database.AppTime,
+            database.AuthorizationService,
+            new CloudNameResolver { CloudID = cloudIdOverride ?? database.CloudId, CloudSlug = "test-cloud", CloudName = "Test cloud" });
+
+    private static ClaimsPrincipal CreatePrincipal(string userId, params string[] roles)
+    {
+        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, userId) };
+        claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth"));
+    }
 
     private sealed class TestDatabase : IAsyncDisposable
     {
         private readonly SqliteConnection _connection;
+        private readonly ServiceProvider _services;
 
         private TestDatabase(
             SqliteConnection connection,
+            ServiceProvider services,
             ApplicationDbContext context,
+            IAuthorizationService authorizationService,
             FixedAppTime appTime,
             QueryCounter queryCounter,
             int cloudId,
             int dreamId,
+            string dreamerId,
             string userId)
         {
             _connection = connection;
+            _services = services;
             Context = context;
+            AuthorizationService = authorizationService;
             AppTime = appTime;
             QueryCounter = queryCounter;
             CloudId = cloudId;
             DreamId = dreamId;
+            DreamerId = dreamerId;
             UserId = userId;
         }
 
         public ApplicationDbContext Context { get; }
+        public IAuthorizationService AuthorizationService { get; }
         public FixedAppTime AppTime { get; }
         public QueryCounter QueryCounter { get; }
         public int CloudId { get; }
         public int DreamId { get; }
+        public string DreamerId { get; }
         public string UserId { get; }
 
         public async Task<string> AddUserAsync(string userId, string name, bool isMember)
@@ -566,15 +753,11 @@ public class CommentServiceTests
 
             if (isMember)
             {
-                var cloudId = await Context.Dream
-                    .Where(dream => dream.ID == DreamId)
-                    .Select(dream => dream.CloudID)
-                    .SingleAsync();
                 Context.UserClaims.Add(new IdentityUserClaim<string>
                 {
                     UserId = userId,
                     ClaimType = Constants.JOINED_CLOUD_CLAIM,
-                    ClaimValue = cloudId.ToString()
+                    ClaimValue = CloudId.ToString()
                 });
                 await Context.SaveChangesAsync();
             }
@@ -587,15 +770,26 @@ public class CommentServiceTests
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
             var queryCounter = new QueryCounter();
-            var options = new DbContextOptionsBuilder<ApplicationDbContext>()
-                .UseSqlite(connection)
-                .AddInterceptors(queryCounter)
-                .Options;
             var appTime = new FixedAppTime(new DateTime(2026, 11, 13, 12, 0, 0, DateTimeKind.Utc));
-            var context = new ApplicationDbContext(
-                options,
-                appTime,
-                new HttpContextAccessor());
+
+            var registrations = new ServiceCollection();
+            registrations.AddLogging();
+            registrations.AddOptions();
+            registrations.AddHttpContextAccessor();
+            registrations.AddAuthorizationCore();
+            registrations.AddSingleton<IAppTime>(appTime);
+            registrations.AddDbContext<ApplicationDbContext>(options =>
+                options.UseSqlite(connection).AddInterceptors(queryCounter));
+            registrations.AddIdentityCore<User>()
+                .AddRoles<IdentityRole>()
+                .AddEntityFrameworkStores<ApplicationDbContext>();
+            registrations.AddScoped<IAuthorizationHandler, UserIsMainDreamerAuthorizationHandler>();
+            registrations.AddScoped<IAuthorizationHandler, UserIsCoDreamerAuthorizationHandler>();
+            registrations.AddSingleton<IAuthorizationHandler, UserIsAdminAuthorizationHandler>();
+
+            var services = registrations.BuildServiceProvider();
+            var context = services.GetRequiredService<ApplicationDbContext>();
+            var authorizationService = services.GetRequiredService<IAuthorizationService>();
             await context.Database.EnsureCreatedAsync();
 
             var cloud = new Cloud
@@ -605,10 +799,17 @@ public class CommentServiceTests
                 DreamWelcomeEmailSubject = string.Empty,
                 DreamWelcomeEmailBody = string.Empty
             };
+            var dreamer = new User { Id = "dreamer-id", Name = "Dreamer", UserName = "dreamer" };
             var user = new User { Id = "member-id", Name = "Member", UserName = "member" };
-            var dream = new Dream { Name = "Test dream", Cloud = cloud };
+            var dream = new Dream
+            {
+                Name = "Test dream",
+                Status = DreamStatus.Active,
+                Cloud = cloud,
+                Dreamers = [new Dreamer { User = dreamer, IsMainDreamer = true }]
+            };
             context.Cloud.Add(cloud);
-            context.Users.Add(user);
+            context.Users.AddRange(dreamer, user);
             context.Dream.Add(dream);
             await context.SaveChangesAsync();
 
@@ -623,12 +824,22 @@ public class CommentServiceTests
                 await context.SaveChangesAsync();
             }
 
-            return new TestDatabase(connection, context, appTime, queryCounter, cloud.ID, dream.ID, user.Id);
+            return new TestDatabase(
+                connection,
+                services,
+                context,
+                authorizationService,
+                appTime,
+                queryCounter,
+                cloud.ID,
+                dream.ID,
+                dreamer.Id,
+                user.Id);
         }
 
         public async ValueTask DisposeAsync()
         {
-            await Context.DisposeAsync();
+            await _services.DisposeAsync();
             await _connection.DisposeAsync();
         }
     }

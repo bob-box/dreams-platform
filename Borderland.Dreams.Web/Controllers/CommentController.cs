@@ -25,12 +25,12 @@ public class CommentController(
         [Bind("Body")] CommentPostViewModel input)
     {
         var authorId = userManager.GetUserId(User) ?? throw new UnauthorizedAccessException("Not logged in");
-        var result = await commentService.Post(dreamId, authorId, input.Body);
+        var result = await commentService.Post(dreamId, authorId, User, input.Body);
         return result.Status switch
         {
             CommentServiceStatus.Success => RedirectToComment(dreamId, result.CommentId!.Value),
             CommentServiceStatus.DreamNotFound => NotFound(),
-            CommentServiceStatus.NotMember => Forbid(),
+            CommentServiceStatus.NotAllowed or CommentServiceStatus.NotMember => Forbid(),
             CommentServiceStatus.InvalidBody => ReturnInvalidComment(dreamId, input, result.ErrorMessage!),
             _ => BadRequest("Unable to post comment.")
         };
@@ -45,14 +45,14 @@ public class CommentController(
         [Bind("Body")] CommentPostViewModel input)
     {
         var authorId = userManager.GetUserId(User) ?? throw new UnauthorizedAccessException("Not logged in");
-        var result = await commentService.Reply(dreamId, parentCommentId, authorId, input.Body);
+        var result = await commentService.Reply(dreamId, parentCommentId, authorId, User, input.Body);
         return result.Status switch
         {
             CommentServiceStatus.Success => RedirectToComment(dreamId, result.CommentId!.Value),
             CommentServiceStatus.DreamNotFound => NotFound(),
             CommentServiceStatus.InvalidParent => NotFound(),
             CommentServiceStatus.CommentDeleted => Conflict("This thread is closed to new replies."),
-            CommentServiceStatus.NotMember => Forbid(),
+            CommentServiceStatus.NotAllowed or CommentServiceStatus.NotMember => Forbid(),
             CommentServiceStatus.InvalidBody => ReturnInvalidReply(
                 dreamId,
                 parentCommentId,
