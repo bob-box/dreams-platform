@@ -5,6 +5,7 @@ using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Middleware;
 using Borderland.Dreams.Models;
 using Borderland.Dreams.ViewModels;
+using Ganss.Xss;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,6 +18,7 @@ public class EmailManagementService(
     IAppTime appTime,
     ICloudNameResolver cloudNameResolver,
     IBackgroundJobClient backgroundJobs,
+    HtmlSanitizer htmlSanitizer,
     ILogger<EmailManagementService> logger
 ) : IEmailManagementService
 {
@@ -107,7 +109,9 @@ public class EmailManagementService(
 
         cloud.SendDreamWelcomeEmail = model.Enabled;
         cloud.DreamWelcomeEmailSubject = model.Subject;
-        cloud.DreamWelcomeEmailBody = model.Body;
+        cloud.DreamWelcomeEmailBody = model.Body is null
+            ? null
+            : htmlSanitizer.Sanitize(model.Body);
         await context.SaveChangesAsync();
 
         return new EmailManagementResult(EmailManagementStatus.Success);
