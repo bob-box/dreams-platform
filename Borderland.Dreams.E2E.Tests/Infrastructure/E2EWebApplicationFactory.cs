@@ -74,7 +74,7 @@ public sealed class E2EWebApplicationFactory : WebApplicationFactory<HomeControl
         return Task.CompletedTask;
     }
 
-    public new async Task DisposeAsync()
+    public override async ValueTask DisposeAsync()
     {
         try
         {
@@ -83,9 +83,11 @@ public sealed class E2EWebApplicationFactory : WebApplicationFactory<HomeControl
         finally
         {
             SqliteConnection.ClearAllPools();
-            DeleteTempDirectory();
+            await DeleteTempDirectoryAsync();
         }
     }
+
+    Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
 
     private static void RemoveHangfireHostedServices(IServiceCollection services)
     {
@@ -113,7 +115,7 @@ public sealed class E2EWebApplicationFactory : WebApplicationFactory<HomeControl
         return false;
     }
 
-    private void DeleteTempDirectory()
+    private async Task DeleteTempDirectoryAsync()
     {
         if (!_tempDirectory.Exists)
             return;
@@ -127,11 +129,11 @@ public sealed class E2EWebApplicationFactory : WebApplicationFactory<HomeControl
             }
             catch (IOException) when (attempt < 4)
             {
-                Thread.Sleep(50);
+                await Task.Delay(50);
             }
             catch (UnauthorizedAccessException) when (attempt < 4)
             {
-                Thread.Sleep(50);
+                await Task.Delay(50);
             }
         }
     }

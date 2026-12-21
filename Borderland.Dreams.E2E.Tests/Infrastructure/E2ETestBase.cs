@@ -39,7 +39,7 @@ public abstract class E2ETestBase : IAsyncLifetime
             {
                 try
                 {
-                    if (!_artifactsCaptured && tracked.TracingStarted)
+                    if (!_artifactsCaptured)
                     {
                         await tracked.Context.Tracing.StopAsync();
                     }
@@ -93,7 +93,7 @@ public abstract class E2ETestBase : IAsyncLifetime
             ? $"context-{_contexts.Count + 1}"
             : SanitizeFileName(label);
 
-        _contexts.Add(new TrackedContext(contextLabel, context, TracingStarted: true));
+        _contexts.Add(new TrackedContext(contextLabel, context));
         return context;
     }
 
@@ -177,6 +177,7 @@ public abstract class E2ETestBase : IAsyncLifetime
         for (var contextIndex = 0; contextIndex < _contexts.Count; contextIndex++)
         {
             var tracked = _contexts[contextIndex];
+            var contextPrefix = $"{contextIndex + 1}-{tracked.Label}";
             var pages = tracked.Context.Pages;
 
             for (var pageIndex = 0; pageIndex < pages.Count; pageIndex++)
@@ -187,7 +188,7 @@ public abstract class E2ETestBase : IAsyncLifetime
 
                 var screenshotName = _contexts.Count == 1 && pages.Count == 1
                     ? "failure.png"
-                    : $"{tracked.Label}-page-{pageIndex + 1}.png";
+                    : $"{contextPrefix}-page-{pageIndex + 1}.png";
                 var screenshotPath = Path.Combine(testArtifactsDir, screenshotName);
 
                 try
@@ -204,24 +205,21 @@ public abstract class E2ETestBase : IAsyncLifetime
                 }
             }
 
-            if (tracked.TracingStarted)
-            {
-                var traceName = _contexts.Count == 1
-                    ? "trace.zip"
-                    : $"{tracked.Label}-trace.zip";
-                var tracePath = Path.Combine(testArtifactsDir, traceName);
+            var traceName = _contexts.Count == 1
+                ? "trace.zip"
+                : $"{contextPrefix}-trace.zip";
+            var tracePath = Path.Combine(testArtifactsDir, traceName);
 
-                try
+            try
+            {
+                await tracked.Context.Tracing.StopAsync(new TracingStopOptions
                 {
-                    await tracked.Context.Tracing.StopAsync(new TracingStopOptions
-                    {
-                        Path = tracePath
-                    });
-                }
-                catch
-                {
-                    // Best-effort trace capture.
-                }
+                    Path = tracePath
+                });
+            }
+            catch
+            {
+                // Best-effort trace capture.
             }
         }
     }
@@ -252,5 +250,5 @@ public abstract class E2ETestBase : IAsyncLifetime
         return string.IsNullOrEmpty(sanitized) ? "test" : sanitized;
     }
 
-    private sealed record TrackedContext(string Label, IBrowserContext Context, bool TracingStarted);
+    private sealed record TrackedContext(string Label, IBrowserContext Context);
 }

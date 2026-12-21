@@ -3,8 +3,8 @@ using Borderland.Dreams.Authorization;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Enums;
 using Borderland.Dreams.Models;
+using Borderland.Dreams.Utils;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Borderland.Dreams.E2E.Tests.Infrastructure;
@@ -37,7 +37,10 @@ public sealed class E2ESeedBuilder
         DateTime? dreamCreatePeriodEndUtc = null,
         DateTime? dreamEditDeadlineUtc = null)
     {
-        var resolvedSlug = string.IsNullOrWhiteSpace(slug) ? Slugify(name) : slug;
+        var resolvedSlug = string.IsNullOrWhiteSpace(slug)
+            ? CloudSlugGenerator.Generate(name)
+            : slug;
+
         _clouds.Add(new CloudSeedSpec(
             name,
             resolvedSlug,
@@ -132,9 +135,15 @@ public sealed class E2ESeedBuilder
         return this;
     }
 
+    public E2ESeedBuilder WithFavorite(string userEmail, string cloudSlug, string dreamName)
+    {
+        _favorites.Add(new FavoriteSeedSpec(userEmail, cloudSlug, dreamName));
+        return this;
+    }
+
     public E2ESeedBuilder WithFavorite(string userEmail, string dreamName)
     {
-        _favorites.Add(new FavoriteSeedSpec(userEmail, dreamName));
+        _favorites.Add(new FavoriteSeedSpec(userEmail, CloudSlug: null, dreamName));
         return this;
     }
 
@@ -147,6 +156,27 @@ public sealed class E2ESeedBuilder
 
         await EnsureRolesAsync(roleManager, _users.SelectMany(u => u.Roles));
 
+        var cloudsBySlug = await SeedCloudsAsync(db);
+        var usersByEmail = await SeedUsersAsync(userManager);
+        await SeedMembershipsAsync(db, userManager, cloudsBySlug, usersByEmail);
+        var (tagsByKey, fieldsByKey) = await SeedTagsAndApplicationFieldsAsync(db, cloudsBySlug);
+        var dreamsByKey = SeedDreams(db, cloudsBySlug, usersByEmail, tagsByKey, fieldsByKey);
+        var fundingRounds = SeedFundingRounds(db, cloudsBySlug);
+        await db.SaveChangesAsync();
+
+        await SeedFavoritesAsync(db, usersByEmail, dreamsByKey);
+
+        return new E2ESeedResult(
+            cloudsBySlug,
+            usersByEmail,
+            dreamsByKey,
+            tagsByKey.Values.ToArray(),
+            fieldsByKey.Values.ToArray(),
+            fundingRounds);
+    }
+
+    private async Task<Dictionary<string, Cloud>> SeedCloudsAsync(ApplicationDbContext db)
+    {
         var cloudsBySlug = new Dictionary<string, Cloud>(StringComparer.OrdinalIgnoreCase);
         foreach (var spec in _clouds)
         {
@@ -162,11 +192,21 @@ public sealed class E2ESeedBuilder
                     ? new CloudInfo { Content = spec.InfoHtml }
                     : null
             };
-            db.Cloud.Add(cloud);
-            cloudsBySlug[spec.Slug] = cloud;
-        }
-        await db.SaveChangesAsync();
 
+            if (!cloudsBySlug.TryAdd(spec.Slug, cloud))
+            {
+                throw new InvalidOperationException($"Duplicate cloud slug '{spec.Slug}' in seed builder.");
+            }
+
+            db.Cloud.Add(cloud);
+        }
+
+        await db.SaveChangesAsync();
+        return cloudsBySlug;
+    }
+
+    private async Task<Dictionary<string, User>> SeedUsersAsync(UserManager<User> userManager)
+    {
         var usersByEmail = new Dictionary<string, User>(StringComparer.OrdinalIgnoreCase);
         foreach (var spec in _users)
         {
@@ -195,9 +235,21 @@ public sealed class E2ESeedBuilder
                 }
             }
 
-            usersByEmail[spec.Email] = user;
+            if (!usersByEmail.TryAdd(spec.Email, user))
+            {
+                throw new InvalidOperationException($"Duplicate user email '{spec.Email}' in seed builder.");
+            }
         }
 
+        return usersByEmail;
+    }
+
+    private async Task SeedMembershipsAsync(
+        ApplicationDbContext db,
+        UserManager<User> userManager,
+        Dictionary<string, Cloud> cloudsBySlug,
+        Dictionary<string, User> usersByEmail)
+    {
         foreach (var spec in _memberships)
         {
             var user = RequireUser(usersByEmail, spec.UserEmail);
@@ -225,9 +277,14 @@ public sealed class E2ESeedBuilder
                 });
             }
         }
-        await db.SaveChangesAsync();
 
-        var tagsByCloudAndTitle = new Dictionary<(string CloudSlug, string Title), Tag>();
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<(Dictionary<(string CloudSlug, string Title), Tag> Tags, Dictionary<(string CloudSlug, string Title), DreamApplicationField> Fields)>
+        SeedTagsAndApplicationFieldsAsync(ApplicationDbContext db, Dictionary<string, Cloud> cloudsBySlug)
+    {
+        var tagsByKey = new Dictionary<(string CloudSlug, string Title), Tag>();
         foreach (var spec in _tags)
         {
             var cloud = RequireCloud(cloudsBySlug, spec.CloudSlug);
@@ -236,11 +293,16 @@ public sealed class E2ESeedBuilder
                 CloudID = cloud.ID,
                 Title = spec.Title
             };
+            var key = NormalizeScopedKey(spec.CloudSlug, spec.Title);
+            if (!tagsByKey.TryAdd(key, tag))
+            {
+                throw new InvalidOperationException($"Duplicate tag '{spec.Title}' for cloud '{spec.CloudSlug}'.");
+            }
+
             db.Tag.Add(tag);
-            tagsByCloudAndTitle[(spec.CloudSlug.ToLowerInvariant(), spec.Title.ToLowerInvariant())] = tag;
         }
 
-        var fieldsByCloudAndTitle = new Dictionary<(string CloudSlug, string Title), DreamApplicationField>();
+        var fieldsByKey = new Dictionary<(string CloudSlug, string Title), DreamApplicationField>();
         foreach (var spec in _applicationFields)
         {
             var cloud = RequireCloud(cloudsBySlug, spec.CloudSlug);
@@ -252,12 +314,28 @@ public sealed class E2ESeedBuilder
                 MaxCharacters = spec.MaxCharacters,
                 DisplayOrder = spec.DisplayOrder
             };
-            db.DreamApplicationField.Add(field);
-            fieldsByCloudAndTitle[(spec.CloudSlug.ToLowerInvariant(), spec.Title.ToLowerInvariant())] = field;
-        }
-        await db.SaveChangesAsync();
+            var key = NormalizeScopedKey(spec.CloudSlug, spec.Title);
+            if (!fieldsByKey.TryAdd(key, field))
+            {
+                throw new InvalidOperationException(
+                    $"Duplicate application field '{spec.Title}' for cloud '{spec.CloudSlug}'.");
+            }
 
-        var dreamsByName = new Dictionary<string, Dream>(StringComparer.OrdinalIgnoreCase);
+            db.DreamApplicationField.Add(field);
+        }
+
+        await db.SaveChangesAsync();
+        return (tagsByKey, fieldsByKey);
+    }
+
+    private Dictionary<(string CloudSlug, string Name), Dream> SeedDreams(
+        ApplicationDbContext db,
+        Dictionary<string, Cloud> cloudsBySlug,
+        Dictionary<string, User> usersByEmail,
+        Dictionary<(string CloudSlug, string Title), Tag> tagsByKey,
+        Dictionary<(string CloudSlug, string Title), DreamApplicationField> fieldsByKey)
+    {
+        var dreamsByKey = new Dictionary<(string CloudSlug, string Name), Dream>();
         foreach (var spec in _dreams)
         {
             var cloud = RequireCloud(cloudsBySlug, spec.CloudSlug);
@@ -277,22 +355,24 @@ public sealed class E2ESeedBuilder
             var tags = new List<Tag>();
             foreach (var tagTitle in spec.TagTitles)
             {
-                if (!tagsByCloudAndTitle.TryGetValue((spec.CloudSlug.ToLowerInvariant(), tagTitle.ToLowerInvariant()), out var tag))
+                if (!tagsByKey.TryGetValue(NormalizeScopedKey(spec.CloudSlug, tagTitle), out var tag))
                 {
                     throw new InvalidOperationException(
                         $"Tag '{tagTitle}' was not seeded for cloud '{spec.CloudSlug}'.");
                 }
+
                 tags.Add(tag);
             }
 
             var answers = new List<DreamApplicationAnswer>();
             foreach (var (fieldTitle, value) in spec.ApplicationAnswersByFieldTitle)
             {
-                if (!fieldsByCloudAndTitle.TryGetValue((spec.CloudSlug.ToLowerInvariant(), fieldTitle.ToLowerInvariant()), out var field))
+                if (!fieldsByKey.TryGetValue(NormalizeScopedKey(spec.CloudSlug, fieldTitle), out var field))
                 {
                     throw new InvalidOperationException(
                         $"Application field '{fieldTitle}' was not seeded for cloud '{spec.CloudSlug}'.");
                 }
+
                 answers.Add(new DreamApplicationAnswer
                 {
                     FieldID = field.ID,
@@ -319,10 +399,23 @@ public sealed class E2ESeedBuilder
                 BudgetItems = budgetItems
             };
 
+            var key = NormalizeScopedKey(spec.CloudSlug, spec.Name);
+            if (!dreamsByKey.TryAdd(key, dream))
+            {
+                throw new InvalidOperationException(
+                    $"Duplicate dream name '{spec.Name}' in cloud '{spec.CloudSlug}'.");
+            }
+
             db.Dream.Add(dream);
-            dreamsByName[spec.Name] = dream;
         }
 
+        return dreamsByKey;
+    }
+
+    private List<FundingRound> SeedFundingRounds(
+        ApplicationDbContext db,
+        Dictionary<string, Cloud> cloudsBySlug)
+    {
         var fundingRounds = new List<FundingRound>();
         foreach (var spec in _fundingRounds)
         {
@@ -341,15 +434,19 @@ public sealed class E2ESeedBuilder
             db.FundingRound.Add(round);
             fundingRounds.Add(round);
         }
-        await db.SaveChangesAsync();
 
+        return fundingRounds;
+    }
+
+    private async Task SeedFavoritesAsync(
+        ApplicationDbContext db,
+        Dictionary<string, User> usersByEmail,
+        Dictionary<(string CloudSlug, string Name), Dream> dreamsByKey)
+    {
         foreach (var spec in _favorites)
         {
             var user = RequireUser(usersByEmail, spec.UserEmail);
-            if (!dreamsByName.TryGetValue(spec.DreamName, out var dream))
-            {
-                throw new InvalidOperationException($"Dream '{spec.DreamName}' was not seeded.");
-            }
+            var dream = ResolveDream(dreamsByKey, spec.CloudSlug, spec.DreamName);
 
             db.FavoriteDream.Add(new FavoriteDream
             {
@@ -357,15 +454,8 @@ public sealed class E2ESeedBuilder
                 DreamID = dream.ID
             });
         }
-        await db.SaveChangesAsync();
 
-        return new E2ESeedResult(
-            cloudsBySlug,
-            usersByEmail,
-            dreamsByName,
-            tagsByCloudAndTitle.Values.ToArray(),
-            fieldsByCloudAndTitle.Values.ToArray(),
-            fundingRounds);
+        await db.SaveChangesAsync();
     }
 
     private static async Task EnsureRolesAsync(RoleManager<IdentityRole> roleManager, IEnumerable<string> requestedRoles)
@@ -398,11 +488,36 @@ public sealed class E2ESeedBuilder
             ? user
             : throw new InvalidOperationException($"User '{userEmail}' was not seeded.");
 
-    private static string Slugify(string name) =>
-        string.Join(
-            '-',
-            name.ToLowerInvariant()
-                .Split([' ', '_', '/'], StringSplitOptions.RemoveEmptyEntries));
+    private static Dream ResolveDream(
+        IReadOnlyDictionary<(string CloudSlug, string Name), Dream> dreamsByKey,
+        string? cloudSlug,
+        string dreamName)
+    {
+        if (!string.IsNullOrWhiteSpace(cloudSlug))
+        {
+            return dreamsByKey.TryGetValue(NormalizeScopedKey(cloudSlug, dreamName), out var scopedDream)
+                ? scopedDream
+                : throw new InvalidOperationException(
+                    $"Dream '{dreamName}' was not seeded in cloud '{cloudSlug}'.");
+        }
+
+        var normalizedName = dreamName.ToLowerInvariant();
+        var matches = dreamsByKey
+            .Where(kvp => kvp.Key.Name == normalizedName)
+            .Select(kvp => kvp.Value)
+            .ToArray();
+
+        return matches.Length switch
+        {
+            1 => matches[0],
+            0 => throw new InvalidOperationException($"Dream '{dreamName}' was not seeded."),
+            _ => throw new InvalidOperationException(
+                $"Dream '{dreamName}' exists in multiple clouds. Specify cloudSlug explicitly.")
+        };
+    }
+
+    internal static (string CloudSlug, string Name) NormalizeScopedKey(string cloudSlug, string name) =>
+        (cloudSlug.ToLowerInvariant(), name.ToLowerInvariant());
 
     private sealed record CloudSeedSpec(
         string Name,
@@ -456,7 +571,7 @@ public sealed class E2ESeedBuilder
         DateTime? StartedAtUtc,
         DateTime? ProcessedDateUtc);
 
-    private sealed record FavoriteSeedSpec(string UserEmail, string DreamName);
+    private sealed record FavoriteSeedSpec(string UserEmail, string? CloudSlug, string DreamName);
 }
 
 public sealed record BudgetItemSeedSpec(
@@ -468,7 +583,13 @@ public sealed record BudgetItemSeedSpec(
 public sealed record E2ESeedResult(
     IReadOnlyDictionary<string, Cloud> Clouds,
     IReadOnlyDictionary<string, User> Users,
-    IReadOnlyDictionary<string, Dream> Dreams,
+    IReadOnlyDictionary<(string CloudSlug, string Name), Dream> Dreams,
     IReadOnlyList<Tag> Tags,
     IReadOnlyList<DreamApplicationField> ApplicationFields,
-    IReadOnlyList<FundingRound> FundingRounds);
+    IReadOnlyList<FundingRound> FundingRounds)
+{
+    public Dream GetDream(string cloudSlug, string dreamName) =>
+        Dreams.TryGetValue(E2ESeedBuilder.NormalizeScopedKey(cloudSlug, dreamName), out var dream)
+            ? dream
+            : throw new KeyNotFoundException($"Dream '{dreamName}' was not seeded in cloud '{cloudSlug}'.");
+}
