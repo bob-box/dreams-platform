@@ -238,15 +238,18 @@ public class EmailManagementService(
                 EmailManagementStatus.Conflict,
                 Message: "This update has started sending and can no longer be edited.");
 
+        // Keep EF Core's tracked state aligned with the Updating status written by ExecuteUpdateAsync
+        // so resetting Status back to Scheduled on SaveChangesAsync is persisted.
+        var updateEntry = context.Entry(update);
+        update.Status = EmailStatus.Updating;
+        updateEntry.Property(item => item.Status).OriginalValue = EmailStatus.Updating;
+        updateEntry.Property(item => item.Status).IsModified = false;
+
         var previousJobId = update.HangfireJobId;
-        var previousScheduledAtUtc = update.ScheduledAtUtc!.Value;
         string? replacementJobId = null;
 
         try
         {
-            if (!string.IsNullOrWhiteSpace(previousJobId))
-                backgroundJobs.Delete(previousJobId);
-
             replacementJobId = backgroundJobs.Schedule<EmailSendingService>(
                 service => service.SendEmailAsync(id),
                 scheduledAtUtc!.Value - appTime.UtcNow);
@@ -266,20 +269,63 @@ public class EmailManagementService(
         }
         catch (Exception exception)
         {
-            // Restore the previous delivery time if replacing the job or saving the update fails.
+            // Clean up any newly scheduled job and restore Scheduled status without persisting failed edits.
             if (!string.IsNullOrWhiteSpace(replacementJobId))
-                backgroundJobs.Delete(replacementJobId);
+            {
+                try
+                {
+                    backgroundJobs.Delete(replacementJobId);
+                }
+                catch (Exception deleteException)
+                {
+                    logger.LogError(
+                        deleteException,
+                        "Could not remove replacement Hangfire job {JobId} for failed email update {EmailId}.",
+                        replacementJobId,
+                        id);
+                }
+            }
 
-            update.Status = EmailStatus.Scheduled;
-            update.HangfireJobId = backgroundJobs.Schedule<EmailSendingService>(
-                service => service.SendEmailAsync(id),
-                previousScheduledAtUtc - appTime.UtcNow);
-            await context.SaveChangesAsync();
+            updateEntry.State = EntityState.Detached;
+
+            try
+            {
+                await context.Email
+                    .Where(item =>
+                        item.ID == id &&
+                        item.CloudID == cloudNameResolver.CloudID &&
+                        item.Status == EmailStatus.Updating)
+                    .ExecuteUpdateAsync(updates => updates
+                        .SetProperty(item => item.Status, EmailStatus.Scheduled));
+            }
+            catch (Exception restoreException)
+            {
+                logger.LogError(
+                    restoreException,
+                    "Could not restore Scheduled status for email update {EmailId}.",
+                    id);
+            }
 
             logger.LogError(exception, "Could not update email update {EmailId}.", id);
             return new EmailManagementResult(
                 EmailManagementStatus.Error,
                 Message: "The update could not be updated. Its previous scheduled time has been restored.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(previousJobId))
+        {
+            try
+            {
+                backgroundJobs.Delete(previousJobId);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(
+                    exception,
+                    "Could not remove previous Hangfire job {JobId} for updated email {EmailId}.",
+                    previousJobId,
+                    id);
+            }
         }
 
         return new EmailManagementResult(EmailManagementStatus.Success);

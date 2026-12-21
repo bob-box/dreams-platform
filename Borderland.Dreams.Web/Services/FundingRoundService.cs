@@ -232,7 +232,8 @@ public class FundingRoundService(
                 existingRound.IsLastRound = false;
         }
 
-        schedulerService.ScheduleFundingRoundJobs(roundToUpdate);
+        var previousStartJobId = roundToUpdate.StartJobId;
+        var previousEndJobId = roundToUpdate.EndJobId;
 
         try
         {
@@ -244,6 +245,21 @@ public class FundingRoundService(
                 return new FundingRoundServiceResult(FundingRoundServiceStatus.NotFound);
             throw;
         }
+
+        string? newStartJobId = null;
+        string? newEndJobId = null;
+        try
+        {
+            (newStartJobId, newEndJobId) = schedulerService.ScheduleNewFundingRoundJobs(roundToUpdate);
+            await context.SaveChangesAsync();
+        }
+        catch
+        {
+            schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, newStartJobId, newEndJobId);
+            throw;
+        }
+
+        schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, previousStartJobId, previousEndJobId);
 
         return new FundingRoundServiceResult(FundingRoundServiceStatus.Success);
     }
@@ -278,9 +294,15 @@ public class FundingRoundService(
                 Message: "Cannot delete a funding round that is active or has already passed.");
         }
 
-        schedulerService.CancelFundingRoundJobs(fundingRound);
+        var fundingRoundId = fundingRound.ID;
+        var cloudId = fundingRound.CloudID;
+        var startJobId = fundingRound.StartJobId;
+        var endJobId = fundingRound.EndJobId;
+
         context.FundingRound.Remove(fundingRound);
         await context.SaveChangesAsync();
+
+        schedulerService.TryCancelJobIds(fundingRoundId, cloudId, startJobId, endJobId);
 
         return new FundingRoundServiceResult(FundingRoundServiceStatus.Success);
     }
