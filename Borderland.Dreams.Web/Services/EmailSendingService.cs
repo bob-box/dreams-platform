@@ -1,8 +1,10 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Borderland.Dreams.Data;
 using Borderland.Dreams.Enums;
 using Borderland.Dreams.Interfaces;
+using Ganss.Xss;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,6 +14,7 @@ public class EmailSendingService(
     ApplicationDbContext context,
     IEmailSenderService emailService,
     IAppTime appTime,
+    HtmlSanitizer htmlSanitizer,
     ILogger<EmailSendingService> logger
 )
 {
@@ -38,6 +41,10 @@ public class EmailSendingService(
         || string.IsNullOrWhiteSpace(dream.Cloud.DreamWelcomeEmailBody))
             return;
 
+        var sanitizedBody = htmlSanitizer.Sanitize(dream.Cloud.DreamWelcomeEmailBody);
+        if (string.IsNullOrWhiteSpace(sanitizedBody))
+            return;
+
         var addresses = dream.Dreamers
             .Select(dreamer => dreamer.User.Email)
             .Where(address => !string.IsNullOrWhiteSpace(address))
@@ -49,7 +56,7 @@ public class EmailSendingService(
             throw new InvalidOperationException($"Dream {dreamId} has no creator email addresses.");
 
         var subject = dream.Cloud.DreamWelcomeEmailSubject.Replace("{DreamName}", dream.Name, StringComparison.Ordinal);
-        var body = dream.Cloud.DreamWelcomeEmailBody.Replace("{DreamName}", dream.Name, StringComparison.Ordinal);
+        var body = sanitizedBody.Replace("{DreamName}", HtmlEncoder.Default.Encode(dream.Name), StringComparison.Ordinal);
         // Since a dream can have multiple dreamers we send a message to all of them.
         await emailService.SendEmailInBatchesAsync(
             addresses.Select(address => new OutboundEmail(address, subject, body)).ToArray(),
@@ -120,12 +127,15 @@ public class EmailSendingService(
                 var body = new StringBuilder(update.Body.TrimEnd());
                 if (matchingDreams.Length > 0)
                 {
-                    body.AppendLine().AppendLine().AppendLine("Related dreams:");
+                    body.AppendLine().AppendLine().Append("Related dreams:");
                     foreach (var dream in matchingDreams)
-                        body.Append("- ").AppendLine(dream.Name);
+                        body.AppendLine().Append("- ").Append(dream.Name);
                 }
 
-                return new OutboundEmail(group.First().Email, update.Subject, body.ToString());
+                return new OutboundEmail(
+                    group.First().Email,
+                    update.Subject,
+                    EncodePlainTextAsHtml(body.ToString()));
             }).ToArray();
 
             await emailService.SendEmailInBatchesAsync(emails, "on-demand");
@@ -143,5 +153,11 @@ public class EmailSendingService(
             logger.LogError(exception, "Sending email update {EmailId} failed.", emailId);
             throw;
         }
+    }
+
+    private static string EncodePlainTextAsHtml(string text)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        return string.Join("<br />", lines.Select(HtmlEncoder.Default.Encode));
     }
 }
