@@ -55,20 +55,57 @@ public class CloudController(
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Edit(int id, CloudViewModel viewModel)
+    public async Task<IActionResult> Edit(
+        int id,
+        [Bind(
+            nameof(CloudViewModel.ID),
+            nameof(CloudViewModel.Name),
+            nameof(CloudViewModel.TotalFundsAvailable),
+            nameof(CloudViewModel.DreamCreatePeriodStart),
+            nameof(CloudViewModel.DreamCreatePeriodEnd),
+            nameof(CloudViewModel.DreamEditDeadline))]
+        CloudViewModel viewModel)
     {
         if (id != viewModel.ID)
             return NotFound();
 
         if (!ModelState.IsValid)
+        {
+            if (!await TryPopulateReadOnlyFieldsAsync(viewModel))
+                return NotFound();
+
             return View(viewModel);
+        }
 
         var result = await cloudService.Update(viewModel);
         if (result == CloudServiceStatus.NotFound)
             return NotFound();
-            
+
+        if (result == CloudServiceStatus.NameAlreadyInUse)
+        {
+            ModelState.AddModelError(nameof(viewModel.Name), "Another cloud already uses this name. Choose a different name.");
+            if (!await TryPopulateReadOnlyFieldsAsync(viewModel))
+                return NotFound();
+
+            return View(viewModel);
+        }
+
         TempData["SuccessMessage"] = "Cloud updated successfully.";
         return RedirectToAction(nameof(Edit), new { id = viewModel.ID });
+    }
+
+    private async Task<bool> TryPopulateReadOnlyFieldsAsync(CloudViewModel viewModel)
+    {
+        try
+        {
+            var existing = await cloudService.GetById(viewModel.ID);
+            viewModel.TotalFundsSpent = existing.TotalFundsSpent;
+            return true;
+        }
+        catch (KeyNotFoundException)
+        {
+            return false;
+        }
     }
 
     public async Task<IActionResult> Delete(int? id)

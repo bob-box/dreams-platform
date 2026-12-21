@@ -16,6 +16,7 @@ public enum CloudServiceStatus
     Success,
     NotFound,
     SlugAlreadyInUse,
+    NameAlreadyInUse,
 }
 
 public record JoinCloudResult(JoinCloudStatus Status);
