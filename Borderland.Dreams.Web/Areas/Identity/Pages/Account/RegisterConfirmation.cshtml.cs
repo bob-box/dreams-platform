@@ -29,6 +29,7 @@ namespace Borderland.Dreams.Areas.Identity.Pages.Account
         {
             _userManager = userManager;
             _configuration = configuration;
+            _emailSender = emailSender;
         }
 
         /// <summary>

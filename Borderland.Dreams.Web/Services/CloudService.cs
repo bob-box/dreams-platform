@@ -48,7 +48,7 @@ public class CloudService(
         updated.DreamWelcomeEmailBody = cloud.DreamWelcomeEmailBody;
         // ensure we keep the tracked entity's key (and any EF tracking info)
         updated.ID = cloud.ID;
-        updated.Slug = cloud.Slug;
+        updated.Slug = cloud.Slug; // Keep the slug to have existing links working 
         context.Entry(cloud).CurrentValues.SetValues(updated);
 
         try
