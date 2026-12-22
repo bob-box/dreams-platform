@@ -10,63 +10,31 @@ namespace Borderland.Dreams.Tests;
 public class InitialAdminBootstrapperTests
 {
     [Fact]
-    public void ParseArgumentsRemovesStartupFlagsAndPreservesApplicationArguments()
+    public void ParseArgumentsRemovesBootstrapFlagAndPreservesApplicationArguments()
     {
         var options = InitialAdminBootstrapper.ParseArguments(
-            ["--bootstrap-staging", "--urls", "http://localhost:5000"]);
+            ["--bootstrap-admin", "--urls", "http://localhost:5000"]);
 
+        Assert.True(options.BootstrapAdmin);
         Assert.False(options.MigrateOnly);
-        Assert.True(options.BootstrapStaging);
-        Assert.False(options.BootstrapProduction);
         Assert.Equal(new[] { "--urls", "http://localhost:5000" }, options.ApplicationArguments);
+    }
+
+    [Fact]
+    public void ParseArgumentsRemovesMigrateOnlyFlag()
+    {
+        var options = InitialAdminBootstrapper.ParseArguments(["--migrate-only"]);
+
+        Assert.True(options.MigrateOnly);
+        Assert.False(options.BootstrapAdmin);
+        Assert.Empty(options.ApplicationArguments);
     }
 
     [Fact]
     public void ParseArgumentsRejectsCombiningMigrationAndBootstrap()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            InitialAdminBootstrapper.ParseArguments(["--migrate-only", "--bootstrap-staging"]));
-    }
-
-    [Fact]
-    public void SelectsProductionConfigurationOnlyInProduction()
-    {
-        var section = InitialAdminBootstrapper.GetConfigurationSection("Production", true, false);
-
-        Assert.Equal("ProductionBootstrap", section);
-    }
-
-    [Fact]
-    public void SelectsStagingConfigurationOnlyInStaging()
-    {
-        var section = InitialAdminBootstrapper.GetConfigurationSection("Staging", false, true);
-
-        Assert.Equal("StagingBootstrap", section);
-    }
-
-    [Theory]
-    [InlineData("Development")]
-    [InlineData("Staging")]
-    public void ProductionBootstrapRejectsOtherEnvironments(string environmentName)
-    {
-        Assert.Throws<InvalidOperationException>(() =>
-            InitialAdminBootstrapper.GetConfigurationSection(environmentName, true, false));
-    }
-
-    [Theory]
-    [InlineData("Development")]
-    [InlineData("Production")]
-    public void StagingBootstrapRejectsOtherEnvironments(string environmentName)
-    {
-        Assert.Throws<InvalidOperationException>(() =>
-            InitialAdminBootstrapper.GetConfigurationSection(environmentName, false, true));
-    }
-
-    [Fact]
-    public void RejectsConflictingBootstrapModes()
-    {
-        Assert.Throws<InvalidOperationException>(() =>
-            InitialAdminBootstrapper.GetConfigurationSection("Staging", true, true));
+            InitialAdminBootstrapper.ParseArguments(["--migrate-only", "--bootstrap-admin"]));
     }
 
     [Fact]
@@ -141,6 +109,27 @@ public class InitialAdminBootstrapperTests
                 context, userManager, roleManager, "admin@example.com", null));
 
         Assert.Null(await userManager.FindByEmailAsync("admin@example.com"));
+        Assert.False(await roleManager.RoleExistsAsync(Constants.AdminRole));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task RequiresEmailBeforeCreatingAnyBootstrapRecords(string? email)
+    {
+        await using var database = new FundingTestDatabase();
+        await using var scope = database.CreateScope();
+        var services = scope.ServiceProvider;
+        var context = services.GetRequiredService<ApplicationDbContext>();
+        var userManager = services.GetRequiredService<UserManager<User>>();
+        var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
+        await context.Database.EnsureCreatedAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InitialAdminBootstrapper.CreateInitialAdminAsync(
+                context, userManager, roleManager, email, "bootstrap-password"));
+
         Assert.False(await roleManager.RoleExistsAsync(Constants.AdminRole));
     }
 }

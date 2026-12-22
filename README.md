@@ -18,22 +18,29 @@ A ***Funding Round*** is a period between two dates where users automatically ge
 
 When a funding round is over, all unspent funds get removed from the wallets and the cloud fund stats gets updated.
 
-## Outbound email
+## Admins
+Admin can
+1. Create clouds
+1. Create, edit, publish and hide any dream at any-ish time
+1. Access the Admin Control Panel in a cloud to manage  
+    1. Dream application fields
+    1. Cloud settings
+    1. Users and wallets (you can manually update wallets)
+    1. Tags
+    1. Funding rounds (will automatically start/end on set time)
+    1. Emails (scheduled and immediately)
+    
 
-Outbound email is sent through Resend. Set the API key as the `Resend__ApiKey` environment variable; do not put it in source control. Configure the verified sender address/name from **Admin Control Panel → Site-wide settings → Email**.
+## Email service
+Email are sent through Resend. 
+1. Set the API key as the `Resend__ApiKey` environment variable.
+2. Configure the verified sender address/name from **Admin Control Panel → Site-wide settings → Email**.
 
-If `Resend__ApiKey` is not configured, email sends are skipped and logged, and registration displays a confirmation link. Once the API key is configured, email delivery is attempted and the registration confirmation link is hidden.
+If `Resend__ApiKey` is not configured, email sends are skipped and logged, and registration displays a confirmation link in the browser.
 
-The send email page is available for admins within a cloud and is scoped to that cloud's dreams. It supports immediate or scheduled messages to all dreams, selected dreams, or dreams in a chosen status. At most one message per unique email address, they are of Resend email type "Transactional email" and are sent in batches. Personalized and/or event-driven communication, for example confirmation and password/account messages are also of Resend email type "Transactional email".
-
-
-Dream creators receive an automatic welcome email after creating a dream. 
-Each cloud can customize and enable or disable its dream welcome email in **Admin Control Panel → Edit Cloud**. Use `{DreamName}` in either field to insert the dream's name.
-
-## Dream image storage
-
-Dream images are uploaded by the web app to a Bunny Storage zone and served through its linked Pull Zone.
-It automatically optimizes the images. See the [Bunny Storage HTTP API](https://bunny.net/docs/storage/http), [Automatic Optimization](https://bunny.net/docs/optimizer/automatic-optimization) and [Dynamic Images API](https://bunny.net/docs/optimizer/dynamic-images/overview).
+## Image service
+Images storage service is Bunny. It automatically optimizes the images. 
+See [Bunny Storage HTTP API](https://bunny.net/docs/storage/http), [Automatic Optimization](https://bunny.net/docs/optimizer/automatic-optimization) and [Dynamic Images API](https://bunny.net/docs/optimizer/dynamic-images/overview).
 
 Configure environment variables:
 - `BunnyStorage__StorageApiBaseUrl` with the HTTPS Storage API endpoint for the zone's primary region (for example, `https://storage.bunnycdn.com`).
@@ -56,16 +63,6 @@ dotnet user-secrets --project Borderland.Dreams.Web set "Authentication:Medskapa
 Equivalent environment variables (`Authentication__Medskapa__Authority`, `Authentication__Medskapa__ClientId`, and `Authentication__Medskapa__ClientSecret`) can also be used. Optionally set `Authentication:Medskapa:DisplayName` to customize the login button label (defaults to `Medskapa`).
 
 When either `Authentication:Medskapa:Authority` or `Authentication:Medskapa:ClientId` is omitted or blank, the `Medskapa` OIDC scheme is not registered and the application and local email/password login continue to run normally.
-
-## Admins
-Admin can
-1. Create clouds
-1. Create, edit, publish and hide any dream at any-ish time
-1. Access the Admin Control Panel in a cloud to manage  
-    1. Cloud settings
-    1. Users and wallets (you can manually update wallets)
-    1. Tags
-    1. Funding rounds (will automatically start/end on set time)
 
 
 ## Getting The Project Started
@@ -94,6 +91,12 @@ Admin can
     ````
     dotnet run --project Borderland.Dreams.Web
     ````
+
+4. To **insert development sample data** after migrations have been applied, run this from the repository root:
+    ```sh
+    docker compose exec -T db psql -U dreams -d dreams < Borderland.Dreams.Web/Data/DevelopmentSeed.sql
+    ```
+   The script is PostgreSQL-specific and safe to rerun. It creates `admin@dreams.com` and `user@dreams.com` with password `password1`, a test Cloud and Dream. These credentials and records are for local development only.
 
 ### Managing the local database
 
@@ -124,7 +127,6 @@ docker compose down
 The app connects from the host at `localhost:5433` (PostgreSQL listens on `5432` inside the
 container). The Development app applies pending migrations automatically at startup. To apply
 migrations without starting the app:
-
 ```sh
 ASPNETCORE_ENVIRONMENT=Development dotnet ef database update \
   --project Borderland.Dreams.Web \
@@ -132,16 +134,7 @@ ASPNETCORE_ENVIRONMENT=Development dotnet ef database update \
   --context ApplicationDbContext
 ```
 
-To insert development sample data after migrations have been applied, run this from the repository root:
-
-```sh
-docker compose exec -T db psql -U dreams -d dreams < Borderland.Dreams.Web/Data/DevelopmentSeed.sql
-```
-
-The script is PostgreSQL-specific and safe to rerun. It creates `admin@dreams.com` and `user@dreams.com` with password `password1`, a test Cloud and Dream. These credentials and records are for local development only.
-
 To recreate the database from scratch, remove the Compose volume:
-
 ```sh
 # Warning:** `docker compose down -v` permanently deletes the local database and all its data.
 docker compose down -v
@@ -149,44 +142,28 @@ docker compose up -d db
 ```
 
 ## Deployment
-### Fly.io staging deployment
-Uses [fly.staging.toml](fly.staging.toml) configuration and deploys in Amsterdam with a single 512 MB RAM machine, and autostop **enabled** to reduce cost. Database migrations are run before a new app version starts.
-Follow Fly.io's documentation to [create an app](https://docs.fly.io/launch/create/), [configure it](https://docs.fly.io/reference/configuration/), and [deploy it](https://docs.fly.io/launch/deploy/). 
-
-Configure the app's `DATABASE_URL` to connect to that database. See Fly.io's [Managed Postgres documentation](https://docs.fly.io/postgres/) for database and connection setup.
-Also set these app configuration values as [Fly secrets](https://docs.fly.io/apps/secrets/) or environment variables:
-
-- `StagingBootstrap__AdminEmail`
-- `StagingBootstrap__AdminPassword`
-- `Resend__ApiKey` (optional; only needed if staging should send email)
-
-After deploying, run the staging bootstrapper:
-
-```sh
-fly ssh console --app dreams-prod --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-staging'
-```
-
-This command is restricted to the Staging environment, applies pending migrations, and creates only the initial admin account. Remove the temporary bootstrap email and password settings after a successful run. If staging sends email, also configure a verified sender in **Admin Control Panel → Site-wide settings → Email**.
-
-### Fly.io production deployment
-Uses [fly.production.toml](fly.production.toml) for deployment in Amsterdam (`ams`) with two 1 GB RAM machines, and autostop **disabled**. Database migrations are run before a new app version starts.  
+Uses [fly.production.toml](fly.production.toml) and  [fly.staging.toml](fly.staging.toml) for deployment. Database migrations are run before a new app version starts.  
 Follow Fly.io's documentation to [create an app](https://docs.fly.io/launch/create/), [configure it](https://docs.fly.io/reference/configuration/), [deploy it](https://docs.fly.io/launch/deploy/), and [scale the number of Machines](https://docs.fly.io/launch/scale-count/). 
 
 Configure the app's `DATABASE_URL` to connect to that database. See Fly.io's [Managed Postgres documentation](https://docs.fly.io/postgres/) for database and connection setup.
 Also set these app configuration values as [Fly secrets](https://docs.fly.io/apps/secrets/) or environment variables:
 
-- `ProductionBootstrap__AdminEmail`
-- `ProductionBootstrap__AdminPassword`
-- `Resend__ApiKey` (needed for email-dependent workflows)
+- `AdminBootstrap__AdminEmail`
+- `AdminBootstrap__AdminPassword`
 
 After deploying, run the staging bootstrapper
 ```sh
-fly ssh console --app dreams-prod --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-production'
+# For production
+fly ssh console --app dreams-prod --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-admin' 
+# For staging 
+fly ssh console --app dreams-prod --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-admin'
+
+# Or skip setting the env variable and run this command with the email and password included
+fly ssh console --app <app-name> --command 'dotnet Borderland.Dreams.Web.dll --bootstrap-admin --AdminBootstrap:AdminEmail=admin@example.com --AdminBootstrap:AdminPassword=YourPassword123'
+
 ```
 
-This command is restricted to the Production environment, applies pending migrations, and creates only the initial admin account. It is safe to repeat for the same admin email: it will not change that user's password. If that email already belongs to a non-admin account, the command stops without promoting it. Remove the temporary bootstrap email and password settings after a successful run.
-
-After signing in as the initial admin, configure the verified Resend sender address/name in **Admin Control Panel → Site-wide settings → Email**. Do not use the development seeder for production; it creates test users and demo data.
+This command applies pending migrations, and creates only the initial admin account. It is safe to repeat for the same admin email: it will not change that user's password. If that email already belongs to a non-admin account, the command stops without promoting it. Remove the temporary bootstrap email and password env variables after a successful run.
 
 ## General info
 * PostgreSQL is used by the app in development and production. See the docker file [compose.yaml](compose.yaml).

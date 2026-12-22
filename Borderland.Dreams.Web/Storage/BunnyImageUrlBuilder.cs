@@ -29,7 +29,7 @@ public sealed class BunnyImageUrlBuilder(IOptions<BunnyStorageOptions> options)
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var cdnBaseUri) ||
             cdnBaseUri.Scheme != Uri.UriSchemeHttps)
         {
-            throw new InvalidOperationException("BunnyStorage:CdnBaseUrl must be an HTTPS URL.");
+            throw new InvalidOperationException($"{nameof(BunnyStorageOptions.CdnBaseUrl)} must be an HTTPS URL.");
         }
 
         var encodedPath = string.Join(
