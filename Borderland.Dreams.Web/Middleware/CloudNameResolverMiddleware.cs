@@ -1,4 +1,5 @@
 using Borderland.Dreams.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace Borderland.Dreams.Middleware;
 
@@ -28,13 +29,14 @@ public class CloudNameResolverMiddleware(RequestDelegate _next)
             return;
         }
 
-        var cloud = context.Cloud.SingleOrDefault(x => x.Slug == resolver.CloudSlug);
+        var cloud = await context.Cloud
+            .AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Slug == resolver.CloudSlug, httpContext.RequestAborted);
         if (cloud == null)
         {
             resolver.CloudID = -1;
             resolver.CloudName = "";
             httpContext.Response.Redirect("/");
-            await _next(httpContext);
             return;
         }
 

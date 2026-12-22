@@ -24,15 +24,35 @@ public class FundingRoundSchedulerService(
         // Cancel existing jobs if any
         CancelFundingRoundJobs(fundingRound);
 
+        ScheduleNewFundingRoundJobs(fundingRound);
+    }
+
+    /// <summary>
+    /// Schedules new start and end Hangfire jobs for a funding round without cancelling any existing jobs,
+    /// updating the round's recorded job IDs.
+    /// </summary>
+    /// <param name="fundingRound">The round whose start and end jobs should be scheduled.</param>
+    /// <returns>The newly created Hangfire start and end job IDs.</returns>
+    public (string StartJobId, string EndJobId) ScheduleNewFundingRoundJobs(FundingRound fundingRound)
+    {
         // Schedule allocation job at start date
         var startJobId = backgroundJobs.Schedule(
             () => ProcessFundingRoundStart(fundingRound.ID),
             fundingRound.StartDateUtc);
 
-        // Schedule end job at end date
-        var endJobId = backgroundJobs.Schedule(
-            () => ProcessFundingRoundEnd(fundingRound.ID),
-            fundingRound.EndDateUtc);
+        string endJobId;
+        try
+        {
+            // Schedule end job at end date
+            endJobId = backgroundJobs.Schedule(
+                () => ProcessFundingRoundEnd(fundingRound.ID),
+                fundingRound.EndDateUtc);
+        }
+        catch
+        {
+            TryCancelJobIds(fundingRound.ID, fundingRound.CloudID, startJobId, null);
+            throw;
+        }
 
         // Update the funding round with job IDs
         fundingRound.StartJobId = startJobId;
@@ -41,6 +61,8 @@ public class FundingRoundSchedulerService(
         logger.LogInformation(
             "Funding round (ID {FundingRoundId}: cloud ID {CloudId}) scheduled allocation job {StartJobId} for {StartDate} and end job {EndJobId} for {EndDate}",
             fundingRound.ID, fundingRound.CloudID, startJobId, fundingRound.StartDateUtc, endJobId, fundingRound.EndDateUtc);
+
+        return (startJobId, endJobId);
     }
 
     /// <summary>
@@ -63,6 +85,37 @@ public class FundingRoundSchedulerService(
                 "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) cancelling end job {JobId}",
                 fundingRound.ID, fundingRound.CloudID, fundingRound.EndJobId);
             backgroundJobs.Delete(fundingRound.EndJobId);
+        }
+    }
+
+    /// <summary>
+    /// Best-effort cancellation of Hangfire start and end job IDs after a database commit or rollback.
+    /// Logs and suppresses individual deletion errors so one failed cleanup does not mask the primary outcome.
+    /// </summary>
+    public void TryCancelJobIds(int fundingRoundId, int cloudId, string? startJobId, string? endJobId)
+    {
+        TryCancelJob(fundingRoundId, cloudId, "allocation", startJobId);
+        TryCancelJob(fundingRoundId, cloudId, "end", endJobId);
+    }
+
+    private void TryCancelJob(int fundingRoundId, int cloudId, string jobType, string? jobId)
+    {
+        if (string.IsNullOrEmpty(jobId))
+            return;
+
+        try
+        {
+            logger.LogInformation(
+                "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) cancelling {JobType} job {JobId}",
+                fundingRoundId, cloudId, jobType, jobId);
+            backgroundJobs.Delete(jobId);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "Funding round (ID {FundingRoundId}: Cloud ID {CloudId}) failed to cancel {JobType} job {JobId}",
+                fundingRoundId, cloudId, jobType, jobId);
         }
     }
 

@@ -242,15 +242,18 @@ public class EmailManagementService(
                 EmailManagementStatus.Conflict,
                 Message: "This update has started sending and can no longer be edited.");
 
+        // Keep EF Core's tracked state aligned with the Updating status written by ExecuteUpdateAsync
+        // so resetting Status back to Scheduled on SaveChangesAsync is persisted.
+        var updateEntry = context.Entry(update);
+        update.Status = EmailStatus.Updating;
+        updateEntry.Property(item => item.Status).OriginalValue = EmailStatus.Updating;
+        updateEntry.Property(item => item.Status).IsModified = false;
+
         var previousJobId = update.HangfireJobId;
-        var previousScheduledAtUtc = update.ScheduledAtUtc!.Value;
         string? replacementJobId = null;
 
         try
         {
-            if (!string.IsNullOrWhiteSpace(previousJobId))
-                backgroundJobs.Delete(previousJobId);
-
             replacementJobId = backgroundJobs.Schedule<EmailSendingService>(
                 service => service.SendEmailAsync(id),
                 scheduledAtUtc!.Value - appTime.UtcNow);
@@ -270,21 +273,36 @@ public class EmailManagementService(
         }
         catch (Exception exception)
         {
-            // Restore the previous delivery time if replacing the job or saving the update fails.
-            if (!string.IsNullOrWhiteSpace(replacementJobId))
-                backgroundJobs.Delete(replacementJobId);
+            // Clean up any newly scheduled job and restore Scheduled status without persisting failed edits.
+            TryDeleteBackgroundJob(replacementJobId, "replacement", id);
 
-            update.Status = EmailStatus.Scheduled;
-            update.HangfireJobId = backgroundJobs.Schedule<EmailSendingService>(
-                service => service.SendEmailAsync(id),
-                previousScheduledAtUtc - appTime.UtcNow);
-            await context.SaveChangesAsync();
+            updateEntry.State = EntityState.Detached;
+
+            try
+            {
+                await context.Email
+                    .Where(item =>
+                        item.ID == id &&
+                        item.CloudID == cloudNameResolver.CloudID &&
+                        item.Status == EmailStatus.Updating)
+                    .ExecuteUpdateAsync(updates => updates
+                        .SetProperty(item => item.Status, EmailStatus.Scheduled));
+            }
+            catch (Exception restoreException)
+            {
+                logger.LogError(
+                    restoreException,
+                    "Could not restore Scheduled status for email update {EmailId}.",
+                    id);
+            }
 
             logger.LogError(exception, "Could not update email update {EmailId}.", id);
             return new EmailManagementResult(
                 EmailManagementStatus.Error,
                 Message: "The update could not be updated. Its previous scheduled time has been restored.");
         }
+
+        TryDeleteBackgroundJob(previousJobId, "previous", id);
 
         return new EmailManagementResult(EmailManagementStatus.Success);
     }
@@ -312,15 +330,7 @@ public class EmailManagementService(
 
         var update = await GetEmailAsync(id)
             ?? throw new InvalidOperationException($"Cancelled email update {id} could not be reloaded.");
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(update.HangfireJobId))
-                backgroundJobs.Delete(update.HangfireJobId);
-        }
-        catch (Exception exception)
-        {
-            logger.LogError(exception, "Could not remove Hangfire job for cancelled email update {EmailId}.", id);
-        }
+        TryDeleteBackgroundJob(update.HangfireJobId, "cancelled", id);
 
         return new EmailManagementResult(EmailManagementStatus.Success);
     }
@@ -462,6 +472,26 @@ public class EmailManagementService(
     private bool IsEditable(Email update) =>
         update.Status == EmailStatus.Scheduled &&
         update.ScheduledAtUtc > appTime.UtcNow;
+
+    private void TryDeleteBackgroundJob(string? jobId, string jobDescription, int emailId)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+            return;
+
+        try
+        {
+            backgroundJobs.Delete(jobId);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "Could not remove {JobDescription} Hangfire job {JobId} for email update {EmailId}.",
+                jobDescription,
+                jobId,
+                emailId);
+        }
+    }
 
     /// <summary>
     /// Ensures the current request has a cloud context.

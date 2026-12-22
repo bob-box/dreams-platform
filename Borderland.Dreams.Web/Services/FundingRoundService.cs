@@ -232,18 +232,36 @@ public class FundingRoundService(
                 existingRound.IsLastRound = false;
         }
 
-        schedulerService.ScheduleFundingRoundJobs(roundToUpdate);
+        var previousStartJobId = roundToUpdate.StartJobId;
+        var previousEndJobId = roundToUpdate.EndJobId;
+        string? newStartJobId = null;
+        string? newEndJobId = null;
 
-        try
+        await using (var transaction = await context.Database.BeginTransactionAsync())
         {
-            await context.SaveChangesAsync();
+            try
+            {
+                await context.SaveChangesAsync();
+                (newStartJobId, newEndJobId) = schedulerService.ScheduleNewFundingRoundJobs(roundToUpdate);
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, newStartJobId, newEndJobId);
+                await transaction.RollbackAsync();
+                if (!await context.FundingRound.AnyAsync(e => e.ID == viewModel.ID))
+                    return new FundingRoundServiceResult(FundingRoundServiceStatus.NotFound);
+                throw;
+            }
+            catch
+            {
+                schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, newStartJobId, newEndJobId);
+                throw;
+            }
         }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!await context.FundingRound.AnyAsync(e => e.ID == viewModel.ID))
-                return new FundingRoundServiceResult(FundingRoundServiceStatus.NotFound);
-            throw;
-        }
+
+        schedulerService.TryCancelJobIds(roundToUpdate.ID, roundToUpdate.CloudID, previousStartJobId, previousEndJobId);
 
         return new FundingRoundServiceResult(FundingRoundServiceStatus.Success);
     }
@@ -278,9 +296,15 @@ public class FundingRoundService(
                 Message: "Cannot delete a funding round that is active or has already passed.");
         }
 
-        schedulerService.CancelFundingRoundJobs(fundingRound);
+        var fundingRoundId = fundingRound.ID;
+        var cloudId = fundingRound.CloudID;
+        var startJobId = fundingRound.StartJobId;
+        var endJobId = fundingRound.EndJobId;
+
         context.FundingRound.Remove(fundingRound);
         await context.SaveChangesAsync();
+
+        schedulerService.TryCancelJobIds(fundingRoundId, cloudId, startJobId, endJobId);
 
         return new FundingRoundServiceResult(FundingRoundServiceStatus.Success);
     }
