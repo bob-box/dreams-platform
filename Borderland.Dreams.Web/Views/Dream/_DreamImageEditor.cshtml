@@ -1,0 +1,36 @@
+@model DreamViewModel
+@inject Borderland.Dreams.Storage.Bunny.BunnyImageUrlBuilder ImageUrlBuilder
+
+<section class="dream-image-editor my-4" data-dream-image-editor>
+    <h4>Dream images</h4>
+    <label for="newImages" class="form-label">Add images</label>
+    <input id="newImages"
+           name="newImages"
+           type="file"
+           class="form-control"
+           accept="image/jpeg,image/png,image/webp"
+           multiple
+           data-new-images />
+    <div class="form-text">
+        Upload up to 10 still JPEG, PNG, or WebP images. Original files must be smaller than @(Borderland.Dreams.Services.ImageSanitizer.MaxInputInMB) MB.
+        EXIF/GPS metadata is removed before upload.
+    </div>
+    <div class="text-danger mt-2" role="status" aria-live="polite" data-image-editor-message></div>
+    <div class="dream-image-edit-list mt-3" data-image-edit-list>
+        @for (var index = 0; index < Model.Images.Count; index++)
+        {
+            var image = Model.Images[index];
+            <div class="dream-image-edit-item" data-image-key="existing:@image.ID">
+                <input type="hidden" name="imageOrder" value="existing:@image.ID" />
+                <img src="@ImageUrlBuilder.Build(image.StoragePath, width: 240, height: 160)"
+                     alt="@($"{Model.Name}, image {index + 1}")"
+                     loading="lazy" />
+                <div class="dream-image-edit-controls">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-image-up aria-label="Move image up">Move up</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-image-down aria-label="Move image down">Move down</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" data-image-remove>Remove</button>
+                </div>
+            </div>
+        }
+    </div>
+</section>

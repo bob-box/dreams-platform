@@ -7,6 +7,7 @@ using Borderland.Dreams.Authorization;
 using Borderland.Dreams.Authorization.Dream;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Services;
+using Borderland.Dreams.Storage.Bunny;
 using Borderland.Dreams.Middleware;
 using Borderland.Dreams.Scheduling;
 using Borderland.Dreams.Extensions;
@@ -84,6 +85,7 @@ builder.Services.AddRateLimiter(options =>
 
 // Configure time services and options.
 builder.Services.Configure<TimeOptions>(builder.Configuration.GetSection("Time"));
+builder.Services.Configure<BunnyStorageOptions>(builder.Configuration.GetSection(BunnyStorageOptions.SectionName));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IAppTime>(sp =>
 {
@@ -96,6 +98,7 @@ builder.Services.AddSingleton<IAppTime>(sp =>
 // Application services.
 builder.Services.AddScoped<IMapperFacade, MapperFacade>();
 builder.Services.AddScoped<IDreamService, DreamService>();
+builder.Services.AddScoped<IDreamImageService, DreamImageService>();
 builder.Services.AddScoped<IFavoriteDreamService, FavoriteDreamService>();
 builder.Services.AddScoped<ICommentService, CommentService>();
 builder.Services.AddScoped<IDreamFundingService, DreamFundingService>();
@@ -113,8 +116,11 @@ builder.Services.AddScoped<IEmailSenderService, ResendEmailSender>();
 builder.Services.AddScoped<EmailSendingService>();
 builder.Services.AddScoped<IEmailManagementService, EmailManagementService>();
 builder.Services.AddScoped<IMembershipCheckService, MembershipCheckService>();
+builder.Services.AddSingleton<BunnyImageUrlBuilder>();
+builder.Services.AddHttpClient<IImageStorageClient, BunnyStorageClient>();
 builder.Services.AddSingleton<ICloudCache, CloudCache>();
-builder.Services.AddSingleton(_ => new HtmlSanitizer());
+builder.Services.AddSingleton(new ImageSanitizer());
+builder.Services.AddSingleton(new HtmlSanitizer());
 
 builder.Services.AddHangfireServer(options =>
 {

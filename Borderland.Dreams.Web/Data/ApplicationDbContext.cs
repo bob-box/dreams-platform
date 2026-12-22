@@ -30,6 +30,7 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
 
     public DbSet<Cloud> Cloud { get; set; } = default!;
     public DbSet<Dream> Dream { get; set; } = default!;
+    public DbSet<DreamImage> DreamImage { get; set; } = default!;
     public DbSet<DreamApplicationField> DreamApplicationField { get; set; } = default!;
     public DbSet<DreamApplicationAnswer> DreamApplicationAnswer { get; set; } = default!;
     public DbSet<Comment> Comment { get; set; } = default!;
@@ -113,6 +114,22 @@ public class ApplicationDbContext : IdentityDbContext<User>, IDataProtectionKeyC
         // Supports lookups and deletes of all answers for a field.
         modelBuilder.Entity<DreamApplicationAnswer>()
             .HasIndex(answer => answer.FieldID);
+
+        modelBuilder.Entity<DreamImage>()
+            .Property(image => image.StoragePath)
+            .HasMaxLength(256);
+        modelBuilder.Entity<DreamImage>()
+            .HasQueryFilter(image => !image.Dream.IsDeleted);
+        modelBuilder.Entity<DreamImage>()
+            .HasOne(image => image.Dream)
+            .WithMany(dream => dream.Images)
+            .HasForeignKey(image => image.DreamID)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<DreamImage>()
+            .HasIndex(image => new { image.DreamID, image.DisplayOrder });
+        modelBuilder.Entity<DreamImage>()
+            .HasIndex(image => image.StoragePath)
+            .IsUnique();
 
         // New Clouds do not send dream welcome messages until an admin enables the option.
         modelBuilder.Entity<Cloud>()

@@ -7,9 +7,11 @@ using Microsoft.AspNetCore.Authorization;
 using Borderland.Dreams.Authorization;
 using Borderland.Dreams.Interfaces;
 using Borderland.Dreams.Middleware;
+using Borderland.Dreams.Services;
 using Borderland.Dreams.ViewModels;
 using Borderland.Dreams.Extensions;
 using Borderland.Dreams.Exceptions;
+using Borderland.Dreams.Storage.Bunny;
 
 namespace Borderland.Dreams.Controllers;
 
@@ -25,7 +27,8 @@ public class DreamController(
     IDreamApplicationFieldService applicationFieldService,
     IAppTime appTime,
     ICloudNameResolver cloudNameService,
-    IFundingRoundService fundingRoundService
+    IFundingRoundService fundingRoundService,
+    IDreamImageService imageService
 ) : Controller
 {
     // GET: Dream
@@ -223,13 +226,33 @@ public class DreamController(
     // For more details, see http://go.microsoft.com/fwlink/?LinkId=317598.
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Create([Bind("ID,Name,BudgetItems,Dreamers,SelectedTagIds,ApplicationAnswers")] DreamViewModel viewModel)
+    [RequestSizeLimit(ImageSanitizer.MaxRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ImageSanitizer.MaxRequestBytes)]
+    public async Task<IActionResult> Create(
+        [Bind("ID,Name,BudgetItems,Dreamers,SelectedTagIds,ApplicationAnswers")] DreamViewModel viewModel,
+        [FromForm(Name = "newImages")] IFormFile[]? newImages,
+        [FromForm(Name = "imageOrder")] string[]? imageOrder)
     {
         if (await GetCreateDreamGuardResult() is { } guardResult)
             return guardResult;
 
         if (!ModelState.IsValid)
         {
+            ViewBag.UploadedImagesNotRetained = newImages?.Any(image => image.Length > 0) == true;
+            await PopulateApplicationAnswers(viewModel);
+            ViewBag.AvailableTags = await tagService.GetAll();
+            return View(viewModel);
+        }
+
+        int dreamId;
+        try
+        {
+            dreamId = await dreamService.Create(viewModel);
+        }
+        catch (DreamApplicationAnswerValidationException ex)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            ViewBag.UploadedImagesNotRetained = newImages?.Any(image => image.Length > 0) == true;
             await PopulateApplicationAnswers(viewModel);
             ViewBag.AvailableTags = await tagService.GetAll();
             return View(viewModel);
@@ -237,16 +260,22 @@ public class DreamController(
 
         try
         {
-            var dreamId = await dreamService.Create(viewModel);
-            return RedirectToAction(nameof(Details), new { id = dreamId });
+            var imageResult = await SynchronizeImages(dreamId, imageOrder, newImages);
+            if (imageResult.Status == DreamServiceStatus.NotFound) return NotFound();
+            if (imageResult.Status == DreamServiceStatus.NotAllowed) return Forbid();
+            if (!string.IsNullOrWhiteSpace(imageResult.CleanupWarning))
+                TempData["DreamImageWarning"] = imageResult.CleanupWarning;
         }
-        catch (DreamApplicationAnswerValidationException ex)
+        catch (ImageValidationException ex)
         {
-            ModelState.AddModelError(string.Empty, ex.Message);
-            await PopulateApplicationAnswers(viewModel);
-            ViewBag.AvailableTags = await tagService.GetAll();
-            return View(viewModel);
+            TempData["DreamImageError"] = ex.Message;
         }
+        catch (BunnyStorageException ex)
+        {
+            TempData["DreamImageError"] = ex.Message;
+        }
+
+        return RedirectToAction(nameof(Details), new { id = dreamId });
     }
 
     // GET: Dream/Edit/5
@@ -278,7 +307,13 @@ public class DreamController(
     // For more details, see http://go.microsoft.com/fwlink/?LinkId=317598.
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Edit(int id, [Bind("ID,Name,BudgetItems,Dreamers,SelectedTagIds,ApplicationAnswers")] DreamViewModel viewModel)
+    [RequestSizeLimit(ImageSanitizer.MaxRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ImageSanitizer.MaxRequestBytes)]
+    public async Task<IActionResult> Edit(
+        int id,
+        [Bind("ID,Name,BudgetItems,Dreamers,SelectedTagIds,ApplicationAnswers")] DreamViewModel viewModel,
+        [FromForm(Name = "newImages")] IFormFile[]? newImages,
+        [FromForm(Name = "imageOrder")] string[]? imageOrder)
     {
         if (id != viewModel.ID)
         {
@@ -287,7 +322,9 @@ public class DreamController(
 
         if (!ModelState.IsValid)
         {
+            ViewBag.UploadedImagesNotRetained = newImages?.Any(image => image.Length > 0) == true;
             await PopulateApplicationAnswers(viewModel);
+            await PopulateDreamImages(viewModel, imageOrder);
             ViewBag.AvailableTags = await tagService.GetAll();
             return View(viewModel);
         }
@@ -304,17 +341,26 @@ public class DreamController(
             var result = await dreamService.Update(viewModel);
             if (result.Status == DreamServiceStatus.NotFound) return NotFound();
             if (result.Status == DreamServiceStatus.NotAllowed) return Forbid();
+            var imageResult = await SynchronizeImages(viewModel.ID, imageOrder, newImages);
+            if (imageResult.Status == DreamServiceStatus.NotFound) return NotFound();
+            if (imageResult.Status == DreamServiceStatus.NotAllowed) return Forbid();
+            if (!string.IsNullOrWhiteSpace(imageResult.CleanupWarning))
+                TempData["DreamImageWarning"] = imageResult.CleanupWarning;
+        }
+        catch (Exception ex) when (ex is ImageValidationException
+                              or BunnyStorageException
+                              or DreamApplicationAnswerValidationException)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            ViewBag.UploadedImagesNotRetained = newImages?.Any(image => image.Length > 0) == true;
+            await PopulateApplicationAnswers(viewModel);
+            await PopulateDreamImages(viewModel, imageOrder);
+            ViewBag.AvailableTags = await tagService.GetAll();
+            return View(viewModel);
         }
         catch (InvalidOperationException ex)
         {
             return BadRequest(ex.Message);
-        }
-        catch (DreamApplicationAnswerValidationException ex)
-        {
-            ModelState.AddModelError(string.Empty, ex.Message);
-            await PopulateApplicationAnswers(viewModel);
-            ViewBag.AvailableTags = await tagService.GetAll();
-            return View(viewModel);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -345,6 +391,45 @@ public class DreamController(
             MaxCharacters = field.MaxCharacters,
             Value = existingValues.GetValueOrDefault(field.ID, string.Empty)
         }).ToList();
+    }
+
+    private async Task PopulateDreamImages(DreamViewModel viewModel, IReadOnlyList<string>? imageOrder = null)
+    {
+        var result = await dreamService.GetFull(viewModel.ID);
+        if (result.Status == DreamServiceStatus.Success)
+        {
+            var images = result.Dream!.Images;
+            if (imageOrder == null)
+            {
+                viewModel.Images = images;
+                return;
+            }
+
+            var imagesById = images.ToDictionary(image => image.ID);
+            var orderedImages = new List<DreamImageViewModel>();
+            foreach (var selection in imageOrder)
+            {
+                if (selection.StartsWith("existing:", StringComparison.Ordinal) &&
+                    int.TryParse(selection.AsSpan("existing:".Length), out var imageId) &&
+                    imagesById.Remove(imageId, out var image))
+                {
+                    orderedImages.Add(image);
+                }
+            }
+
+            viewModel.Images = orderedImages;
+        }
+    }
+
+    private Task<ImageSyncResult> SynchronizeImages(
+        int dreamId,
+        string[]? imageOrder,
+        IFormFile[]? newImages)
+    {
+        return imageService.SynchronizeAsync(
+            dreamId,
+            imageOrder ?? [],
+            newImages ?? []);
     }
 
     // GET: Dream/Delete/5

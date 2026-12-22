@@ -24,5 +24,6 @@ public class Dream : IAutoPopulateCreatedAtOnAdd
     public ICollection<Tag> Tags { get; set; } = [];
     public ICollection<Dreamer> Dreamers { get; set; } = [];
     public ICollection<DreamApplicationAnswer> ApplicationAnswers { get; set; } = [];
+    public ICollection<DreamImage> Images { get; set; } = [];
     public bool IsDeleted { get; set; } = false;
 }

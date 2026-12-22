@@ -328,6 +328,38 @@ namespace Borderland.Dreams.Web.Data.Migrations
                     b.ToTable("DreamApplicationField");
                 });
 
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamImage", b =>
+                {
+                    b.Property<int>("ID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("ID"));
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("DreamID")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsPendingDeletion")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("StoragePath")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("ID");
+
+                    b.HasIndex("StoragePath")
+                        .IsUnique();
+
+                    b.HasIndex("DreamID", "DisplayOrder");
+
+                    b.ToTable("DreamImage");
+                });
+
             modelBuilder.Entity("Borderland.Dreams.Models.Dreamer", b =>
                 {
                     b.Property<int>("ID")
@@ -963,6 +995,17 @@ namespace Borderland.Dreams.Web.Data.Migrations
                     b.Navigation("Cloud");
                 });
 
+            modelBuilder.Entity("Borderland.Dreams.Models.DreamImage", b =>
+                {
+                    b.HasOne("Borderland.Dreams.Models.Dream", "Dream")
+                        .WithMany("Images")
+                        .HasForeignKey("DreamID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Dream");
+                });
+
             modelBuilder.Entity("Borderland.Dreams.Models.Dreamer", b =>
                 {
                     b.HasOne("Borderland.Dreams.Models.Dream", null)
@@ -1170,6 +1213,8 @@ namespace Borderland.Dreams.Web.Data.Migrations
                     b.Navigation("Expenses");
 
                     b.Navigation("Funds");
+
+                    b.Navigation("Images");
                 });
 
             modelBuilder.Entity("Borderland.Dreams.Models.DreamApplicationField", b =>

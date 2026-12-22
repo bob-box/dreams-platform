@@ -71,6 +71,16 @@
 </div>
 
 <hr />
+@if (TempData["DreamImageError"] is string imageError)
+{
+    <div class="alert alert-danger" role="alert">@imageError</div>
+}
+@if (TempData["DreamImageWarning"] is string imageWarning)
+{
+    <div class="alert alert-warning" role="status">@imageWarning</div>
+}
+<partial name="_DreamGallery" model="Model" />
+
 <div class="row">
     <div class="col-9">
         <dl class="row">
@@ -188,6 +198,10 @@
 
 @section Scripts {
     @{ await Html.RenderPartialAsync("_ValidationScriptsPartial"); }
+    @if (Model.Images.Count > 0)
+    {
+        <script src="~/js/dream-gallery.js" asp-append-version="true"></script>
+    }
     <script>
         document.getElementById('fundDreamButton')?.addEventListener('click', function () {
             loadFundingModal(@Model.ID);

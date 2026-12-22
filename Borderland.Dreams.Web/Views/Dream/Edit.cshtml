@@ -18,10 +18,14 @@
     </div>
 </div>
 <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+@if (ViewBag.UploadedImagesNotRetained == true)
+{
+    <div class="alert alert-warning" role="status">Images are not retained when the form has validation errors. Please select them again before submitting.</div>
+}
 
 <hr />
 
-<form asp-action="Edit" id="form-edit-dream">
+<form asp-action="Edit" id="form-edit-dream" enctype="multipart/form-data">
     <div class="row">
         <div class="col-md-6">
             <h4>Dream</h4>
@@ -75,6 +79,7 @@
                     &#65291; Add dreamer
                 </button>
             }
+            <partial name="_DreamImageEditor" model="Model" />
         </div>
         <div class="col-md-6">
             <h4>Budget Items</h4>
@@ -91,6 +96,7 @@
 <partial name="_AddDreamerModal" />
 
 @section Scripts {
+    <script src="~/js/dream-image-editor.js" asp-append-version="true"></script>
     <script src="~/lib/wysi/wysi.min.js"></script>
     <script src="~/js/wysi-config.js" asp-append-version="true"></script>
     @{

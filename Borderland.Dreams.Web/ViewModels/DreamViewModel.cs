@@ -27,6 +27,7 @@ public class DreamViewModel
     public List<int> SelectedTagIds { get; set; } = [];
     public List<DreamerViewModel> Dreamers { get; set; } = new List<DreamerViewModel>();
     public List<DreamApplicationAnswerViewModel> ApplicationAnswers { get; set; } = [];
+    public List<DreamImageViewModel> Images { get; set; } = [];
 
 
     [Display(Name = "Requested Budget")]

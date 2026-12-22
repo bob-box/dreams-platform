@@ -35,7 +35,7 @@ public class DreamService(
 
     public async Task<DreamServiceResult> GetFull(int id)
     {
-        var dreamFromDb = await GetFullQuery(asNoTracking: true, includeApplicationFields: true)
+        var dreamFromDb = await GetFullQuery(asNoTracking: true, includeApplicationFields: true, includeImages: true)
             .SingleOrDefaultAsync(d => d.ID == id);
         if (dreamFromDb == null)
             return new DreamServiceResult(DreamServiceStatus.NotFound);
@@ -609,7 +609,8 @@ public class DreamService(
     private IQueryable<Dream> GetFullQuery(
         bool asNoTracking = false,
         bool includeDeleted = false,
-        bool includeApplicationFields = false)
+        bool includeApplicationFields = false,
+        bool includeImages = false)
     {
         int cloudId = cloudNameService.CloudID;
 
@@ -630,6 +631,9 @@ public class DreamService(
                     .ThenInclude(cloud => cloud.DreamApplicationFields)
                 .AsSplitQuery();
         }
+
+        if (includeImages)
+            query = query.Include(dream => dream.Images);
 
         return asNoTracking ? query.AsNoTracking() : query;
     }

@@ -21,6 +21,17 @@ public class DreamMapper(IMapperFacade mapper, IAppTime appTime)
             Expenses = mapper.ToViewModels(model.Expenses),
             Tags = mapper.ToViewModels(model.Tags),
             Dreamers = mapper.ToViewModels(model.Dreamers),
+            Images = model.Images
+                .Where(image => !image.IsPendingDeletion)
+                .OrderBy(image => image.DisplayOrder)
+                .ThenBy(image => image.ID)
+                .Select(image => new DreamImageViewModel
+                {
+                    ID = image.ID,
+                    StoragePath = image.StoragePath,
+                    DisplayOrder = image.DisplayOrder
+                })
+                .ToList(),
             ApplicationAnswers = (model.Cloud?.DreamApplicationFields ?? [])
                 .OrderBy(field => field.DisplayOrder)
                 .ThenBy(field => field.ID)

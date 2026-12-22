@@ -1,0 +1,66 @@
+@model Borderland.Dreams.ViewModels.DreamViewModel
+@inject Borderland.Dreams.Storage.Bunny.BunnyImageUrlBuilder ImageUrlBuilder
+
+@* Renders the image gallery for a dream. Renders nothing if the dream has no images. *@
+@if (Model.Images.Count > 0)
+{
+    <section class="dream-gallery mb-4" data-dream-gallery aria-label="Dream images">
+        <div class="dream-gallery-stage">
+            <img class="dream-gallery-main"
+                 data-gallery-main
+                 src="@ImageUrlBuilder.Build(Model.Images[0].StoragePath, width: 1200, height: 675)"
+                 alt="@($"{Model.Name}, image 1 of {Model.Images.Count}")" />
+            @if (Model.Images.Count > 1)
+            {
+                <button type="button"
+                        class="btn btn-light position-absolute start-0 ms-2"
+                        data-gallery-previous
+                        aria-label="Show previous image">&#x2039;</button>
+                <button type="button"
+                        class="btn btn-light position-absolute end-0 me-2"
+                        data-gallery-next
+                        aria-label="Show next image">&#x203A;</button>
+            }
+            <a class="btn btn-dark position-absolute bottom-0 end-0 m-2"
+                data-gallery-open-full
+                href="@ImageUrlBuilder.Build(Model.Images[0].StoragePath)"
+                target="_blank"
+                rel="noopener">
+                View full size
+            </a>
+        </div>
+        @if (Model.Images.Count > 1)
+        {
+            <div class="dream-gallery-thumbnails" role="group" aria-label="Choose a Dream image">
+                @for (var index = 0; index < Model.Images.Count; index++)
+                {
+                    var image = Model.Images[index];
+                    var alt = $"{Model.Name}, image {index + 1} of {Model.Images.Count}";
+                    <button type="button"
+                            class="dream-gallery-thumbnail"
+                            data-gallery-thumbnail
+                            data-main-src="@ImageUrlBuilder.Build(image.StoragePath, width: 1200, height: 675)"
+                            data-full-src="@ImageUrlBuilder.Build(image.StoragePath)"
+                            data-image-alt="@alt"
+                            aria-label="Show image @(index + 1) of @Model.Images.Count"
+                            aria-pressed="@(index == 0 ? "true" : "false")">
+                        <img src="@ImageUrlBuilder.Build(image.StoragePath, width: 120, height: 80)"
+                             alt=""
+                             loading="lazy" />
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            <button type="button"
+                    class="d-none"
+                    data-gallery-thumbnail
+                    data-main-src="@ImageUrlBuilder.Build(Model.Images[0].StoragePath, width: 1200, height: 675)"
+                    data-full-src="@ImageUrlBuilder.Build(Model.Images[0].StoragePath)"
+                    data-image-alt="@($"{Model.Name}, image 1 of 1")"
+                    aria-pressed="true">
+            </button>
+        }
+    </section>
+}
