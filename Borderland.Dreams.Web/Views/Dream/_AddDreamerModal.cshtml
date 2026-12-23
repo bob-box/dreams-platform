@@ -1,5 +1,6 @@
-@using Microsoft.CodeAnalysis.Scripting
-<div class="modal fade" id="add-dreamer-modal" tabindex="-1" aria-labelledby="add-dreamer-modal-label" aria-hidden="true">
+@model DreamViewModel
+<div class="modal fade" id="add-dreamer-modal" tabindex="-1" aria-labelledby="add-dreamer-modal-label" aria-hidden="true"
+     data-find-dreamer-url="@Url.Action("FindDreamer", "Dream")" data-dream-id="@Model.ID">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">

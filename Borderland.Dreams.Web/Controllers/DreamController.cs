@@ -547,26 +547,35 @@ public class DreamController(
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> FindDreamer([FromBody] FindDreamerViewModel request)
     {
         var dreamID = request.DreamID;
         var email = request.Email;
 
         // Check data
-        if (string.IsNullOrWhiteSpace(email) || dreamID <= 0)
+        if (string.IsNullOrWhiteSpace(email) || dreamID < 0)
         {
             return BadRequest("Invalid data provided.");
         }
 
-        // Check dream stuff if we're EDITING a dream
-        // When CREATING a new dream then DreamID = 0)
-        Func<string, bool> isAlreadyDreamer = _ => false;
-        if (dreamID != 0)
+        // The lookup reveals whether an email is registered, so only allow it for users
+        // who may create a dream (DreamID = 0) or edit the dreamers of an existing one.
+        Func<string, bool> isAlreadyDreamer;
+        if (dreamID == 0)
+        {
+            if (await GetCreateDreamGuardResult() is { } guardResult)
+                return guardResult;
+            // The creator is always the main dreamer
+            isAlreadyDreamer = userId => userId == GetCurrentUserId();
+        }
+        else
         {
             var result = await dreamService.GetFull(dreamID);
             if (result.Status == DreamServiceStatus.NotFound)
                 return NotFound("Dream not found or you do not have access to it.");
-            if (result.Status == DreamServiceStatus.NotAllowed)
+            if (result.Status == DreamServiceStatus.NotAllowed ||
+                !await dreamService.CanUserEditDreamers(result.Dream!, User))
                 return new ForbiddenResult("You are not allowed to add dreamers to this dream.");
             isAlreadyDreamer = userId => result.Dream!.Dreamers.Any(d => d.UserID == userId);
         }
